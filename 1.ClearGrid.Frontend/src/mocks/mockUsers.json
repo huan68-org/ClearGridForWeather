@@ -1,0 +1,16 @@
+[
+  {
+    "id": 1,
+    "username": "admin_utc",
+    "password": "123",
+    "fullName": "Nguyễn Vũ Công Huân (Admin)",
+    "role": "Admin"
+  },
+  {
+    "id": 2,
+    "username": "viewer01",
+    "password": "123",
+    "fullName": "Cán bộ Giám sát Giao thông",
+    "role": "Viewer"
+  }
+]

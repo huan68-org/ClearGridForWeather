@@ -1,0 +1,110 @@
+[
+  {
+    "timestamp": "14:00",
+    "rawRainfall": 12.0,
+    "cleanedRainfall": 12.0,
+    "temperature": 27.5,
+    "isAnomaly": false,
+    "anomalyType": "None",
+    "anomalyReason": ""
+  },
+  {
+    "timestamp": "14:05",
+    "rawRainfall": 18.5,
+    "cleanedRainfall": 18.5,
+    "temperature": 27.3,
+    "isAnomaly": false,
+    "anomalyType": "None",
+    "anomalyReason": ""
+  },
+  {
+    "timestamp": "14:10",
+    "rawRainfall": 28.0,
+    "cleanedRainfall": 28.0,
+    "temperature": 27.0,
+    "isAnomaly": false,
+    "anomalyType": "None",
+    "anomalyReason": ""
+  },
+  {
+    "timestamp": "14:15",
+    "rawRainfall": 185.0,
+    "cleanedRainfall": 28.0,
+    "temperature": 26.8,
+    "isAnomaly": true,
+    "anomalyType": "Spike",
+    "anomalyReason": "Nhảy vọt +157mm/h vượt ngưỡng đạo hàm (25mm/h/phút)"
+  },
+  {
+    "timestamp": "14:20",
+    "rawRainfall": 42.0,
+    "cleanedRainfall": 42.0,
+    "temperature": 26.5,
+    "isAnomaly": false,
+    "anomalyType": "None",
+    "anomalyReason": ""
+  },
+  {
+    "timestamp": "14:25",
+    "rawRainfall": 58.0,
+    "cleanedRainfall": 58.0,
+    "temperature": 26.2,
+    "isAnomaly": false,
+    "anomalyType": "None",
+    "anomalyReason": ""
+  },
+  {
+    "timestamp": "14:30",
+    "rawRainfall": -15.0,
+    "cleanedRainfall": 58.0,
+    "temperature": 26.0,
+    "isAnomaly": true,
+    "anomalyType": "OutOfRange",
+    "anomalyReason": "Giá trị âm (-15mm/h) vi phạm ngưỡng vật lý [0, 300]"
+  },
+  {
+    "timestamp": "14:35",
+    "rawRainfall": 68.5,
+    "cleanedRainfall": 68.5,
+    "temperature": 25.8,
+    "isAnomaly": false,
+    "anomalyType": "None",
+    "anomalyReason": ""
+  },
+  {
+    "timestamp": "14:40",
+    "rawRainfall": 72.0,
+    "cleanedRainfall": 72.0,
+    "temperature": 25.7,
+    "isAnomaly": false,
+    "anomalyType": "None",
+    "anomalyReason": ""
+  },
+  {
+    "timestamp": "14:45",
+    "rawRainfall": 345.0,
+    "cleanedRainfall": 72.0,
+    "temperature": 25.6,
+    "isAnomaly": true,
+    "anomalyType": "OutOfRange",
+    "anomalyReason": "Vượt trần cảm biến 345mm/h > 300mm/h"
+  },
+  {
+    "timestamp": "14:50",
+    "rawRainfall": 55.0,
+    "cleanedRainfall": 55.0,
+    "temperature": 25.9,
+    "isAnomaly": false,
+    "anomalyType": "None",
+    "anomalyReason": ""
+  },
+  {
+    "timestamp": "14:55",
+    "rawRainfall": 38.0,
+    "cleanedRainfall": 38.0,
+    "temperature": 26.1,
+    "isAnomaly": false,
+    "anomalyType": "None",
+    "anomalyReason": ""
+  }
+]

@@ -1,0 +1,68 @@
+[
+  {
+    "id": 1,
+    "stationCode": "ST01",
+    "name": "Trạm Cổng ĐH Giao thông Vận tải",
+    "latitude": 21.0281,
+    "longitude": 105.8034,
+    "isActive": true,
+    "lastRawRain": 54.2,
+    "lastCleanRain": 54.2,
+    "hasAnomaly": false
+  },
+  {
+    "id": 2,
+    "stationCode": "ST02",
+    "name": "Trạm Nút giao Cầu Giấy - Xuân Thủy",
+    "latitude": 21.0355,
+    "longitude": 105.7938,
+    "isActive": true,
+    "lastRawRain": 48.0,
+    "lastCleanRain": 48.0,
+    "hasAnomaly": false
+  },
+  {
+    "id": 3,
+    "stationCode": "ST03",
+    "name": "Trạm Đường Nguyễn Khang (Cầu 361)",
+    "latitude": 21.0215,
+    "longitude": 105.7985,
+    "isActive": true,
+    "lastRawRain": 215.0,
+    "lastCleanRain": 62.5,
+    "hasAnomaly": true
+  },
+  {
+    "id": 4,
+    "stationCode": "ST04",
+    "name": "Trạm Đường Láng (Chùa Láng)",
+    "latitude": 21.0238,
+    "longitude": 105.8085,
+    "isActive": true,
+    "lastRawRain": 51.8,
+    "lastCleanRain": 51.8,
+    "hasAnomaly": false
+  },
+  {
+    "id": 5,
+    "stationCode": "ST05",
+    "name": "Trạm Công viên Thủ Lệ (Kim Mã)",
+    "latitude": 21.0298,
+    "longitude": 105.8112,
+    "isActive": true,
+    "lastRawRain": 45.4,
+    "lastCleanRain": 45.4,
+    "hasAnomaly": false
+  },
+  {
+    "id": 6,
+    "stationCode": "ST06",
+    "name": "Trạm Đường Bưởi - Hoàng Quốc Việt",
+    "latitude": 21.0412,
+    "longitude": 105.8050,
+    "isActive": false,
+    "lastRawRain": 0.0,
+    "lastCleanRain": 0.0,
+    "hasAnomaly": false
+  }
+]

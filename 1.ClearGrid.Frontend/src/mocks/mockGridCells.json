@@ -1,0 +1,164 @@
+[
+  {
+    "id": 1,
+    "gridCode": "G01",
+    "roadSegmentName": "Hoàng Quốc Việt - Phạm Văn Đồng",
+    "centerLat": 21.038,
+    "centerLon": 105.794,
+    "bounds": [
+      [ 21.034, 105.790 ],
+      [ 21.042, 105.798 ]
+    ],
+    "terrainAlpha": 1.1,
+    "drainageCapacity": 40.0,
+    "interpolatedRain": 42.5,
+    "floodDepthMm": 6.8,
+    "wtiiScore": 24.5,
+    "alertLevel": "SAFE",
+    "recommendation": "Lưu thông bình thường"
+  },
+  {
+    "id": 2,
+    "gridCode": "G02",
+    "roadSegmentName": "Nút giao Bưởi - Hoàng Quốc Việt",
+    "centerLat": 21.038,
+    "centerLon": 105.802,
+    "bounds": [
+      [ 21.034, 105.798 ],
+      [ 21.042, 105.806 ]
+    ],
+    "terrainAlpha": 1.0,
+    "drainageCapacity": 40.0,
+    "interpolatedRain": 44.0,
+    "floodDepthMm": 4.0,
+    "wtiiScore": 22.0,
+    "alertLevel": "SAFE",
+    "recommendation": "Lưu thông bình thường"
+  },
+  {
+    "id": 3,
+    "gridCode": "G03",
+    "roadSegmentName": "Đường Bưởi - Đội Cấn",
+    "centerLat": 21.038,
+    "centerLon": 105.810,
+    "bounds": [
+      [ 21.034, 105.806 ],
+      [ 21.042, 105.814 ]
+    ],
+    "terrainAlpha": 1.1,
+    "drainageCapacity": 40.0,
+    "interpolatedRain": 43.2,
+    "floodDepthMm": 7.5,
+    "wtiiScore": 26.0,
+    "alertLevel": "SAFE",
+    "recommendation": "Lưu thông bình thường"
+  },
+  {
+    "id": 4,
+    "gridCode": "G04",
+    "roadSegmentName": "Xuân Thủy - Dịch Vọng Hậu",
+    "centerLat": 21.030,
+    "centerLon": 105.794,
+    "bounds": [
+      [ 21.026, 105.790 ],
+      [ 21.034, 105.798 ]
+    ],
+    "terrainAlpha": 1.25,
+    "drainageCapacity": 40.0,
+    "interpolatedRain": 52.0,
+    "floodDepthMm": 25.0,
+    "wtiiScore": 48.9,
+    "alertLevel": "WARNING",
+    "recommendation": "Mặt đường trơn trượt, giảm tốc độ < 35km/h"
+  },
+  {
+    "id": 5,
+    "gridCode": "G05",
+    "roadSegmentName": "Nút giao Cầu Giấy - ĐH GTVT",
+    "centerLat": 21.030,
+    "centerLon": 105.802,
+    "bounds": [
+      [ 21.026, 105.798 ],
+      [ 21.034, 105.806 ]
+    ],
+    "terrainAlpha": 1.4,
+    "drainageCapacity": 40.0,
+    "interpolatedRain": 58.4,
+    "floodDepthMm": 41.8,
+    "wtiiScore": 67.5,
+    "alertLevel": "DANGER",
+    "recommendation": "Cảnh báo ngập cục bộ trước cổng trường UTC"
+  },
+  {
+    "id": 6,
+    "gridCode": "G06",
+    "roadSegmentName": "Kim Mã - Voi Phục",
+    "centerLat": 21.030,
+    "centerLon": 105.810,
+    "bounds": [
+      [ 21.026, 105.806 ],
+      [ 21.034, 105.814 ]
+    ],
+    "terrainAlpha": 1.15,
+    "drainageCapacity": 40.0,
+    "interpolatedRain": 49.0,
+    "floodDepthMm": 16.4,
+    "wtiiScore": 39.5,
+    "alertLevel": "WARNING",
+    "recommendation": "Chú ý quan sát tầm nhìn hạn chế"
+  },
+  {
+    "id": 7,
+    "gridCode": "G07",
+    "roadSegmentName": "Yên Hòa - Trung Kính",
+    "centerLat": 21.022,
+    "centerLon": 105.794,
+    "bounds": [
+      [ 21.018, 105.790 ],
+      [ 21.026, 105.798 ]
+    ],
+    "terrainAlpha": 1.3,
+    "drainageCapacity": 40.0,
+    "interpolatedRain": 54.0,
+    "floodDepthMm": 30.2,
+    "wtiiScore": 54.6,
+    "alertLevel": "WARNING",
+    "recommendation": "Ngập nhẹ 30mm, hạn chế xe gầm thấp"
+  },
+  {
+    "id": 8,
+    "gridCode": "G08",
+    "roadSegmentName": "Nguyễn Khang - Cầu Hòa Mục",
+    "centerLat": 21.022,
+    "centerLon": 105.802,
+    "bounds": [
+      [ 21.018, 105.798 ],
+      [ 21.026, 105.806 ]
+    ],
+    "terrainAlpha": 1.5,
+    "drainageCapacity": 40.0,
+    "interpolatedRain": 61.5,
+    "floodDepthMm": 52.3,
+    "wtiiScore": 78.6,
+    "alertLevel": "DANGER",
+    "recommendation": "Ngập sâu > 50mm, khuyến nghị phân luồng từ xa"
+  },
+  {
+    "id": 9,
+    "gridCode": "G09",
+    "roadSegmentName": "Đường Láng - Nguyễn Chí Thanh",
+    "centerLat": 21.022,
+    "centerLon": 105.810,
+    "bounds": [
+      [ 21.018, 105.806 ],
+      [ 21.026, 105.814 ]
+    ],
+    "terrainAlpha": 1.2,
+    "drainageCapacity": 40.0,
+    "interpolatedRain": 51.0,
+    "floodDepthMm": 21.2,
+    "wtiiScore": 44.9,
+    "alertLevel": "WARNING",
+    "recommendation": "Đường đông, di chuyển chậm"
+  }
+]
