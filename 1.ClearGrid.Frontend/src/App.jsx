@@ -17,30 +17,39 @@ export default function App() {
             return null;
         }
     });
+    const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
     if (!user) {
         return <AuthPage onLoginSuccess={(u) => setUser(u)} />;
     }
 
+    const handleLogout = () => {
+        localStorage.removeItem('cleargrid_user');
+        setUser(null);
+    };
+
     return (
         <BrowserRouter>
             <div className="min-h-screen flex bg-slate-950 text-slate-100">
-                <Sidebar />
-                <div className="flex-1 flex flex-col">
+                <Sidebar
+                    isOpen={mobileNavOpen}
+                    onClose={() => setMobileNavOpen(false)}
+                />
+                <div className="flex-1 min-w-0 flex flex-col">
                     <Navbar
                         user={user}
-                        onLogout={() => {
-                            localStorage.removeItem('cleargrid_user');
-                            setUser(null);
-                        }}
+                        onLogout={handleLogout}
+                        onOpenMenu={() => setMobileNavOpen(true)}
                     />
-                    <main className="flex-1 p-6 overflow-y-auto">
-                        <Routes>
-                            <Route path="/stations" element={<StationManagementPage />} />
-                            <Route path="/cleansing" element={<CleansingChartPage />} />
-                            <Route path="/grid-map" element={<GridMapPage />} />
-                            <Route path="*" element={<Navigate to="/grid-map" replace />} />
-                        </Routes>
+                    <main className="flex-1 p-4 sm:p-6 overflow-y-auto">
+                        <div className="max-w-[1520px] mx-auto">
+                            <Routes>
+                                <Route path="/stations" element={<StationManagementPage />} />
+                                <Route path="/cleansing" element={<CleansingChartPage />} />
+                                <Route path="/grid-map" element={<GridMapPage />} />
+                                <Route path="*" element={<Navigate to="/grid-map" replace />} />
+                            </Routes>
+                        </div>
                     </main>
                 </div>
             </div>
