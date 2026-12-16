@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import mockUsers from '../mocks/mockUsers.json';
+import { loginApi, registerApi } from '../services/apiClient';
 import {
     ShieldCheck,
     Lock,
@@ -10,24 +11,25 @@ import {
     Grid3X3,
     Waves,
     ArrowRight,
-    AlertCircle
+    AlertCircle,
+    Loader2
 } from 'lucide-react';
 
 const HIGHLIGHTS = [
     {
         icon: Activity,
         title: 'Pipeline lọc nhiễu 4 quy tắc',
-        desc: 'Phát hiện và cách ly nhiễu Spike, vượt ngưỡng vật lý [0, 300] mm/h theo thời gian thực.'
+        desc: 'Phát hiện và cách ly nhiễu Spike, OutOfRange, Flatline và Z-Score theo thời gian thực.'
     },
     {
         icon: Grid3X3,
-        title: 'Nội suy không gian IDW (3×3)',
-        desc: 'Ước lượng lượng mưa tại 9 ô lưới giao thông trọng điểm quanh ĐH Giao thông Vận tải.'
+        title: 'Nội suy không gian IDW (3×3 & 4×4)',
+        desc: 'Ước lượng lượng mưa tại các ô lưới giao thông trọng điểm quanh ĐH Giao thông Vận tải.'
     },
     {
         icon: Waves,
-        title: 'Chỉ số rủi ro ngập WTII',
-        desc: 'Kết hợp hệ số địa hình & năng lực thoát nước để phát cảnh báo ngập cục bộ tức thời.'
+        title: 'Chỉ số rủi ro ngập WTII & RBAC',
+        desc: 'Xác thực JWT + BCrypt, tách biệt chế độ Quản trị (Admin) và Tra cứu ngập (Viewer).'
     }
 ];
 
@@ -37,6 +39,7 @@ export default function AuthPage({ onLoginSuccess }) {
     const [password, setPassword] = useState('123');
     const [fullName, setFullName] = useState('');
     const [showPassword, setShowPassword] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState('');
 
     const fillDemoAccount = (demoUser) => {
@@ -46,33 +49,21 @@ export default function AuthPage({ onLoginSuccess }) {
         setPassword(demoUser.password);
     };
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
         setError('');
-        if (isLogin) {
-            const found = mockUsers.find(
-                (u) => u.username === username.trim() && u.password === password
-            );
-            if (found) {
-                localStorage.setItem('cleargrid_user', JSON.stringify(found));
-                onLoginSuccess(found);
-            } else {
-                setError('Sai tài khoản hoặc mật khẩu! Vui lòng kiểm tra lại hoặc chọn nhanh tài khoản demo bên dưới.');
-            }
-        } else {
-            const trimmedUser = username.trim();
-            if (!trimmedUser) {
-                setError('Tên đăng nhập không được để trống.');
-                return;
-            }
-            const newUser = {
-                id: Date.now(),
-                username: trimmedUser,
-                fullName: fullName.trim() || trimmedUser,
-                role: 'Admin'
-            };
-            localStorage.setItem('cleargrid_user', JSON.stringify(newUser));
-            onLoginSuccess(newUser);
+        setSubmitting(true);
+        try {
+            const { user } = isLogin
+                ? await loginApi(username, password)
+                : await registerApi(username, password, fullName);
+
+            localStorage.setItem('cleargrid_user', JSON.stringify(user));
+            onLoginSuccess(user);
+        } catch (err) {
+            setError(err.message || 'Xác thực thất bại, vui lòng thử lại.');
+        } finally {
+            setSubmitting(false);
         }
     };
 
@@ -89,9 +80,9 @@ export default function AuthPage({ onLoginSuccess }) {
 
             <div className="relative z-10 w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
                 {/* Left System Telemetry Overview */}
-                <section className="lg:col-span-7 bg-slate-900/75 backdrop-blur-md border border-slate-800/90 rounded-2xl p-6 sm:p-8 flex flex-col justify-between shadow-panel">
+                <section className="lg:col-span-7 bg-slate-900/75 backdrop-blur-md border border-slate-800/90 rounded-2xl p-5 sm:p-6 flex flex-col justify-between shadow-panel">
                     <div>
-                        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/25 text-xs font-medium text-sky-300 mb-5">
+                        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/25 text-xs font-medium text-sky-300 mb-4">
                             <span className="w-1.5 h-1.5 rounded-full bg-sky-400" aria-hidden="true" />
                             Đề tài NCKH Sinh viên · ĐH Giao thông Vận tải (UTC)
                         </div>
@@ -110,7 +101,7 @@ export default function AuthPage({ onLoginSuccess }) {
                             </div>
                         </div>
 
-                        <div className="mt-7 space-y-3.5">
+                        <div className="mt-5 space-y-3">
                             {HIGHLIGHTS.map((item) => {
                                 const Icon = item.icon;
                                 return (
@@ -135,32 +126,32 @@ export default function AuthPage({ onLoginSuccess }) {
                         </div>
                     </div>
 
-                    <div className="mt-7 pt-5 border-t border-slate-800/80 grid grid-cols-3 gap-3 text-center sm:text-left">
+                    <div className="mt-5 pt-4 border-t border-slate-800/80 grid grid-cols-3 gap-3 text-center sm:text-left">
                         <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/70">
                             <p className="text-[11px] text-slate-400">Trạm quan trắc</p>
-                            <p className="font-mono text-lg font-bold text-white tabular-nums mt-0.5">06 Trạm</p>
+                            <p className="font-mono text-lg font-bold text-white tabular-nums mt-0.5">06+ Trạm</p>
                         </div>
                         <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/70">
                             <p className="text-[11px] text-slate-400">Lưới không gian</p>
-                            <p className="font-mono text-lg font-bold text-sky-400 tabular-nums mt-0.5">3×3 IDW</p>
+                            <p className="font-mono text-lg font-bold text-sky-400 tabular-nums mt-0.5">3×3 / 4×4</p>
                         </div>
                         <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/70">
-                            <p className="text-[11px] text-slate-400">Khu vực thử nghiệm</p>
-                            <p className="text-sm font-semibold text-emerald-400 mt-1">Cầu Giấy, HN</p>
+                            <p className="text-[11px] text-slate-400">Xác thực Backend</p>
+                            <p className="text-sm font-semibold text-emerald-400 mt-1">JWT + BCrypt</p>
                         </div>
                     </div>
                 </section>
 
                 {/* Right Authentication Card */}
-                <section className="lg:col-span-5 bg-slate-900/95 backdrop-blur-md border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl flex flex-col justify-center">
+                <section className="lg:col-span-5 bg-slate-900/95 backdrop-blur-md border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-2xl flex flex-col justify-center">
                     <div className="mb-6">
                         <h2 className="text-xl font-bold text-white">
                             {isLogin ? 'Đăng nhập Bảng điều khiển' : 'Đăng ký Tài khoản mới'}
                         </h2>
                         <p className="text-xs text-slate-400 mt-1">
                             {isLogin
-                                ? 'Truy cập dữ liệu trạm đo, biểu đồ lọc nhiễu và mô phỏng ngập 3×3.'
-                                : 'Tạo tài khoản nghiên cứu viên để trải nghiệm đầy đủ phân hệ.'}
+                                ? 'Kết nối AuthController (.NET 8 JWT) để truy cập dữ liệu thời gian thực.'
+                                : 'Tài khoản đăng ký mới mặc định có quyền Viewer (Chế độ chỉ xem).'}
                         </p>
                     </div>
 
@@ -298,17 +289,27 @@ export default function AuthPage({ onLoginSuccess }) {
 
                         <button
                             type="submit"
-                            className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white font-semibold rounded-xl text-sm transition-all shadow-lg shadow-sky-600/25 flex items-center justify-center gap-2"
+                            disabled={submitting}
+                            className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 disabled:opacity-60 text-white font-semibold rounded-xl text-sm transition-all shadow-lg shadow-sky-600/25 flex items-center justify-center gap-2"
                         >
-                            <span>{isLogin ? 'Truy cập Hệ thống' : 'Tạo tài khoản mới'}</span>
-                            <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                            {submitting ? (
+                                <>
+                                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                                    <span>Đang xác thực...</span>
+                                </>
+                            ) : (
+                                <>
+                                    <span>{isLogin ? 'Truy cập Hệ thống' : 'Tạo tài khoản mới'}</span>
+                                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                                </>
+                            )}
                         </button>
                     </form>
 
                     {isLogin && (
                         <div className="mt-6 pt-5 border-t border-slate-800/80">
                             <p className="text-[11px] font-medium text-slate-400 mb-2.5">
-                                Điền nhanh tài khoản thử nghiệm:
+                                Điền nhanh tài khoản phân quyền (Admin vs Viewer):
                             </p>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 {mockUsers.map((u) => (
@@ -324,7 +325,13 @@ export default function AuthPage({ onLoginSuccess }) {
                                     >
                                         <div className="flex items-center justify-between gap-1">
                                             <span className="font-mono font-semibold">{u.username}</span>
-                                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                                            <span
+                                                className={`text-[10px] px-1.5 py-0.5 rounded ${
+                                                    u.role === 'Admin'
+                                                        ? 'bg-sky-500/20 text-sky-300'
+                                                        : 'bg-amber-500/20 text-amber-300'
+                                                }`}
+                                            >
                                                 {u.role}
                                             </span>
                                         </div>

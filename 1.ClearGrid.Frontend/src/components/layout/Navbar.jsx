@@ -1,24 +1,25 @@
 import React from 'react';
 import { useLocation } from 'react-router-dom';
-import { LogOut, UserCheck, Menu, RadioTower } from 'lucide-react';
+import { LogOut, UserCheck, Menu, RadioTower, Eye } from 'lucide-react';
 
 const ROUTE_META = {
     '/stations': {
         title: 'Quản lý Trạm đo Giả lập',
-        subtitle: 'Giám sát 6 trạm đo & cách ly trạm phát hiện nhiễu quanh ĐH GTVT'
+        subtitle: 'Giám sát 6+ trạm đo & cách ly trạm phát hiện nhiễu quanh ĐH GTVT'
     },
     '/cleansing': {
         title: 'Biểu đồ Đối chiếu & Lọc nhiễu',
         subtitle: 'Phân tích chuỗi thời gian Raw vs Clean theo pipeline 4 quy tắc'
     },
     '/grid-map': {
-        title: 'Bản đồ Ô lưới 3×3 & Cảnh báo Ngập',
-        subtitle: 'Nội suy không gian IDW và mô phỏng chỉ số rủi ro giao thông WTII'
+        title: 'Bản đồ Ô lưới & Cảnh báo Ngập',
+        subtitle: 'Nội suy IDW (3×3 / 4×4), mô phỏng ngập và tua thời gian thực'
     }
 };
 
 export default function Navbar({ user, onLogout, onOpenMenu }) {
     const location = useLocation();
+    const isAdmin = user?.role === 'Admin';
     const meta = ROUTE_META[location.pathname] || {
         title: 'Hệ thống Lọc nhiễu Thời tiết & Cảnh báo Ngập cục bộ',
         subtitle: 'ClearGrid Weather Engine · Đại học Giao thông Vận tải'
@@ -45,21 +46,40 @@ export default function Navbar({ user, onLogout, onOpenMenu }) {
                 </div>
             </div>
 
-            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+                {!isAdmin && (
+                    <div
+                        title="Tài khoản Viewer chỉ được xem bản đồ, biểu đồ và thông số — không được tắt trạm hay chạy Simulator."
+                        className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/35 text-xs font-medium text-amber-300"
+                    >
+                        <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Chế độ chỉ xem</span>
+                    </div>
+                )}
+
                 <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-950/80 border border-slate-800 text-xs text-slate-300">
                     <RadioTower className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-                    <span>Mock Telemetry</span>
+                    <span>JWT Auth</span>
                     <span className="text-slate-600">•</span>
                     <span className="font-mono text-sky-300">5m/tick</span>
                 </div>
 
                 <div className="flex items-center gap-2 text-xs sm:text-sm bg-slate-800/80 px-2.5 sm:px-3 py-1.5 rounded-full border border-slate-700/80">
-                    <UserCheck className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
-                    <span className="font-medium text-slate-100 max-w-[130px] sm:max-w-none truncate">
+                    <UserCheck
+                        className={`w-4 h-4 shrink-0 ${isAdmin ? 'text-emerald-400' : 'text-amber-400'}`}
+                        aria-hidden="true"
+                    />
+                    <span className="font-medium text-slate-100 max-w-[120px] sm:max-w-none truncate">
                         {user?.fullName || 'Khách'}
                     </span>
-                    <span className="hidden sm:inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                        {user?.role || 'Admin'}
+                    <span
+                        className={`hidden sm:inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                            isAdmin
+                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                        }`}
+                    >
+                        {user?.role || 'Viewer'}
                     </span>
                 </div>
 

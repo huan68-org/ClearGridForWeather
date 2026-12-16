@@ -44,9 +44,9 @@ export default function App() {
                     <main className="flex-1 p-4 sm:p-6 overflow-y-auto">
                         <div className="max-w-[1520px] mx-auto">
                             <Routes>
-                                <Route path="/stations" element={<StationManagementPage />} />
-                                <Route path="/cleansing" element={<CleansingChartPage />} />
-                                <Route path="/grid-map" element={<GridMapPage />} />
+                                <Route path="/stations" element={<StationManagementPage user={user} />} />
+                                <Route path="/cleansing" element={<CleansingChartPage user={user} />} />
+                                <Route path="/grid-map" element={<GridMapPage user={user} />} />
                                 <Route path="*" element={<Navigate to="/grid-map" replace />} />
                             </Routes>
                         </div>

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { fetchStations, toggleStationById } from '../services/apiClient';
+import { MapContainer, TileLayer, CircleMarker, useMapEvents } from 'react-leaflet';
+import { createStationApi, fetchStations, toggleStationById } from '../services/apiClient';
 import {
     Radio,
     AlertTriangle,
@@ -11,7 +12,12 @@ import {
     RotateCcw,
     MapPin,
     Database,
-    RefreshCw
+    RefreshCw,
+    Plus,
+    X,
+    Timer,
+    Lock,
+    Eye
 } from 'lucide-react';
 
 const STATUS_FILTERS = [
@@ -21,22 +27,77 @@ const STATUS_FILTERS = [
     { id: 'OFFLINE', label: 'Đã tắt' }
 ];
 
-export default function StationManagementPage() {
+function CoordinatePicker({ position, stations, onPick }) {
+    useMapEvents({
+        click(e) {
+            onPick(
+                +e.latlng.lat.toFixed(4),
+                +e.latlng.lng.toFixed(4)
+            );
+        }
+    });
+
+    return (
+        <>
+            {stations.map((st) => (
+                <CircleMarker
+                    key={st.id}
+                    center={[st.latitude, st.longitude]}
+                    radius={5}
+                    pathOptions={{
+                        color: '#94A3B8',
+                        fillColor: '#38BDF8',
+                        fillOpacity: 0.7,
+                        weight: 1
+                    }}
+                />
+            ))}
+            <CircleMarker
+                center={[position.lat, position.lon]}
+                radius={8}
+                pathOptions={{
+                    color: '#FEF08A',
+                    fillColor: '#10B981',
+                    fillOpacity: 1,
+                    weight: 2.5
+                }}
+            />
+        </>
+    );
+}
+
+export default function StationManagementPage({ user }) {
+    const isAdmin = user?.role === 'Admin';
     const [stations, setStations] = useState([]);
     const [dataSource, setDataSource] = useState('api');
     const [loading, setLoading] = useState(true);
     const [togglingId, setTogglingId] = useState(null);
     const [actionError, setActionError] = useState('');
+    const [actionSuccess, setActionSuccess] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState('ALL');
 
-    const loadStations = useCallback(async () => {
-        setLoading(true);
+    // Auto-refresh mỗi 5 giây
+    const [autoRefresh, setAutoRefresh] = useState(false);
+    const [countdown, setCountdown] = useState(5);
+
+    // Modal thêm trạm mới
+    const [isAddOpen, setIsAddOpen] = useState(false);
+    const [formCode, setFormCode] = useState('ST07');
+    const [formName, setFormName] = useState('');
+    const [formLat, setFormLat] = useState('21.0320');
+    const [formLon, setFormLon] = useState('105.7995');
+    const [formActive, setFormActive] = useState(true);
+    const [creating, setCreating] = useState(false);
+    const [modalError, setModalError] = useState('');
+
+    const loadStations = useCallback(async (silent = false) => {
+        if (!silent) setLoading(true);
         setActionError('');
         const { data, source } = await fetchStations();
         setStations(data);
         setDataSource(source);
-        setLoading(false);
+        if (!silent) setLoading(false);
     }, []);
 
     useEffect(() => {
@@ -52,13 +113,47 @@ export default function StationManagementPage() {
         };
     }, []);
 
+    // Bộ đếm Auto-Refresh 5 giây
+    useEffect(() => {
+        if (!autoRefresh) return;
+        const timer = setInterval(() => {
+            setCountdown((prev) => {
+                if (prev <= 1) {
+                    loadStations(true);
+                    return 5;
+                }
+                return prev - 1;
+            });
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [autoRefresh, loadStations]);
+
+    useEffect(() => {
+        if (!isAddOpen) return;
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') setIsAddOpen(false);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isAddOpen]);
+
+    const handleToggleAutoRefresh = () => {
+        setAutoRefresh((prev) => {
+            const next = !prev;
+            if (next) setCountdown(5);
+            return next;
+        });
+    };
+
     const handleToggleStation = async (st) => {
+        if (!isAdmin) return;
         setActionError('');
+        setActionSuccess('');
         setTogglingId(st.id);
         try {
             const updated = await toggleStationById(st.id, dataSource);
             if (updated) {
-                await loadStations();
+                await loadStations(true);
             } else {
                 setStations((prev) =>
                     prev.map((item) =>
@@ -66,10 +161,58 @@ export default function StationManagementPage() {
                     )
                 );
             }
-        } catch {
-            setActionError(`Không thể cập nhật trạng thái trạm ${st.stationCode} trên Backend.`);
+        } catch (err) {
+            setActionError(err.message || `Không thể cập nhật trạng thái trạm ${st.stationCode}.`);
         } finally {
             setTogglingId(null);
+        }
+    };
+
+    const openAddModal = () => {
+        if (!isAdmin) return;
+        const nextNum = stations.length + 1;
+        setFormCode(`ST${String(nextNum).padStart(2, '0')}`);
+        setFormName('');
+        setFormLat('21.0320');
+        setFormLon('105.7995');
+        setFormActive(true);
+        setModalError('');
+        setIsAddOpen(true);
+    };
+
+    const handleCreateStation = async (e) => {
+        e.preventDefault();
+        setModalError('');
+        setActionSuccess('');
+        const lat = parseFloat(formLat);
+        const lon = parseFloat(formLon);
+        if (Number.isNaN(lat) || Number.isNaN(lon)) {
+            setModalError('Vĩ độ (Latitude) và Kinh độ (Longitude) phải là số hợp lệ.');
+            return;
+        }
+        setCreating(true);
+        try {
+            const created = await createStationApi(
+                {
+                    stationCode: formCode,
+                    name: formName,
+                    latitude: lat,
+                    longitude: lon,
+                    isActive: formActive
+                },
+                dataSource
+            );
+            if (dataSource === 'mock') {
+                setStations((prev) => [...prev, created]);
+            } else {
+                await loadStations(true);
+            }
+            setIsAddOpen(false);
+            setActionSuccess(`Đã thêm trạm ${formCode.trim().toUpperCase()} thành công.`);
+        } catch (err) {
+            setModalError(err.message || 'Không thể thêm trạm mới.');
+        } finally {
+            setCreating(false);
         }
     };
 
@@ -128,9 +271,23 @@ export default function StationManagementPage() {
     }, [stations, searchQuery, statusFilter]);
 
     const hasFilters = searchQuery.trim() !== '' || statusFilter !== 'ALL';
+    const pickerPos = {
+        lat: Number.isFinite(parseFloat(formLat)) ? parseFloat(formLat) : 21.032,
+        lon: Number.isFinite(parseFloat(formLon)) ? parseFloat(formLon) : 105.7995
+    };
 
     return (
         <div className="space-y-6">
+            {/* RBAC Notice for Viewer */}
+            {!isAdmin && (
+                <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-center gap-2.5">
+                    <Eye className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+                    <span>
+                        <strong>Chế độ chỉ xem (Viewer):</strong> Bạn có quyền theo dõi toàn bộ chỉ số trạm đo. Các thao tác thêm trạm hoặc bật/tắt trạm được khóa dành riêng cho tài khoản <strong>Admin</strong>.
+                    </span>
+                </div>
+            )}
+
             {/* KPI Summary Row */}
             <section aria-label="Chỉ số tổng quan mạng trạm" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="bg-slate-900/90 border border-slate-800/90 p-5 rounded-2xl shadow-panel">
@@ -230,9 +387,23 @@ export default function StationManagementPage() {
                 </div>
             )}
 
+            {actionSuccess && (
+                <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 flex items-center justify-between gap-2">
+                    <span>{actionSuccess}</span>
+                    <button
+                        type="button"
+                        onClick={() => setActionSuccess('')}
+                        className="text-emerald-300 hover:text-white"
+                        aria-label="Đóng thông báo"
+                    >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                </div>
+            )}
+
             {/* Station List Table Card */}
             <section className="bg-slate-900/90 border border-slate-800/90 rounded-2xl overflow-hidden shadow-panel">
-                <div className="p-5 border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="p-5 border-b border-slate-800/80 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
                     <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2.5">
                             <h3 className="font-semibold text-white text-sm sm:text-base">
@@ -250,11 +421,11 @@ export default function StationManagementPage() {
                             </span>
                         </div>
                         <p className="text-xs text-slate-400">
-                            Bật/tắt trạm ghi trực tiếp xuống SQL Server để kiểm thử khả năng chịu lỗi của lưới IDW.
+                            Quản trị danh sách trạm, bật/tắt trạm ghi trực tiếp xuống SQL Server và theo dõi tự động mỗi 5 giây.
                         </p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
                         <div className="relative flex-1 sm:flex-initial">
                             <Search
                                 className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -266,7 +437,7 @@ export default function StationManagementPage() {
                                 onChange={(e) => setSearchQuery(e.target.value)}
                                 placeholder="Tìm mã hoặc tên trạm..."
                                 aria-label="Tìm kiếm trạm đo"
-                                className="w-full sm:w-52 bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                                className="w-full sm:w-48 bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
                             />
                         </div>
 
@@ -289,13 +460,49 @@ export default function StationManagementPage() {
 
                         <button
                             type="button"
-                            onClick={loadStations}
+                            onClick={handleToggleAutoRefresh}
+                            aria-pressed={autoRefresh}
+                            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border transition-colors ${
+                                autoRefresh
+                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                            }`}
+                        >
+                            <Timer className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                                Auto-Refresh (5s)
+                                {autoRefresh && (
+                                    <span className="ml-1 font-mono tabular-nums text-emerald-200">
+                                        · {countdown}s
+                                    </span>
+                                )}
+                            </span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => loadStations(false)}
                             disabled={loading}
                             aria-label="Làm mới danh sách trạm từ API"
                             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-50"
                         >
                             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
                             Làm mới
+                        </button>
+
+                        <button
+                            type="button"
+                            disabled={!isAdmin}
+                            onClick={openAddModal}
+                            title={isAdmin ? 'Thêm trạm quan trắc mới' : 'Chế độ chỉ xem (Chỉ Admin được thêm trạm)'}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-slate-500 disabled:border disabled:border-slate-700 text-white transition-colors"
+                        >
+                            {isAdmin ? (
+                                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                            ) : (
+                                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                            Thêm trạm mới
                         </button>
 
                         {hasFilters && (
@@ -420,16 +627,25 @@ export default function StationManagementPage() {
                                             <td className="py-3.5 px-5 text-right">
                                                 <button
                                                     type="button"
-                                                    disabled={togglingId === st.id}
+                                                    disabled={!isAdmin || togglingId === st.id}
                                                     onClick={() => handleToggleStation(st)}
                                                     aria-pressed={st.isActive}
-                                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-50 ${
+                                                    title={
+                                                        isAdmin
+                                                            ? 'Bật hoặc tắt trạm quan trắc'
+                                                            : 'Chế độ chỉ xem (Chỉ Admin mới được bật/tắt trạm)'
+                                                    }
+                                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                                                         st.isActive
                                                             ? 'bg-slate-800/90 hover:bg-rose-500/15 text-slate-200 hover:text-rose-300 border-slate-700 hover:border-rose-500/40'
                                                             : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'
                                                     }`}
                                                 >
-                                                    <Power className="w-3.5 h-3.5" aria-hidden="true" />
+                                                    {isAdmin ? (
+                                                        <Power className="w-3.5 h-3.5" aria-hidden="true" />
+                                                    ) : (
+                                                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                                                    )}
                                                     {st.isActive ? 'Tắt trạm' : 'Bật trạm'}
                                                 </button>
                                             </td>
@@ -441,6 +657,163 @@ export default function StationManagementPage() {
                     </table>
                 </div>
             </section>
+
+            {/* Modal Thêm trạm quan trắc mới */}
+            {isAddOpen && (
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="add-station-title"
+                    className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+                >
+                    <div className="w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
+                        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+                            <div>
+                                <h3 id="add-station-title" className="text-base font-bold text-white">
+                                    Thêm Trạm quan trắc mới
+                                </h3>
+                                <p className="text-xs text-slate-400 mt-0.5">
+                                    Nhập tọa độ hoặc click trực tiếp lên bản đồ Cầu Giấy để chọn vị trí đặt trạm.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsAddOpen(false)}
+                                aria-label="Đóng hộp thoại"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                            >
+                                <X className="w-5 h-5" aria-hidden="true" />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleCreateStation} className="p-6 space-y-4">
+                            {modalError && (
+                                <div
+                                    role="alert"
+                                    className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200"
+                                >
+                                    {modalError}
+                                </div>
+                            )}
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                <div>
+                                    <label htmlFor="st-code" className="block text-xs font-medium text-slate-300 mb-1.5">
+                                        Mã trạm
+                                    </label>
+                                    <input
+                                        id="st-code"
+                                        type="text"
+                                        required
+                                        value={formCode}
+                                        onChange={(e) => setFormCode(e.target.value)}
+                                        placeholder="VD: ST07"
+                                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono text-white focus:border-sky-500 focus:outline-none"
+                                    />
+                                </div>
+                                <div className="sm:col-span-2">
+                                    <label htmlFor="st-name" className="block text-xs font-medium text-slate-300 mb-1.5">
+                                        Tên vị trí đặt trạm
+                                    </label>
+                                    <input
+                                        id="st-name"
+                                        type="text"
+                                        required
+                                        value={formName}
+                                        onChange={(e) => setFormName(e.target.value)}
+                                        placeholder="VD: Trạm Công viên Cầu Giấy"
+                                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    <label htmlFor="st-lat" className="block text-xs font-medium text-slate-300 mb-1.5">
+                                        Vĩ độ (Latitude)
+                                    </label>
+                                    <input
+                                        id="st-lat"
+                                        type="number"
+                                        step="0.0001"
+                                        required
+                                        value={formLat}
+                                        onChange={(e) => setFormLat(e.target.value)}
+                                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono text-white focus:border-sky-500 focus:outline-none"
+                                    />
+                                </div>
+                                <div>
+                                    <label htmlFor="st-lon" className="block text-xs font-medium text-slate-300 mb-1.5">
+                                        Kinh độ (Longitude)
+                                    </label>
+                                    <input
+                                        id="st-lon"
+                                        type="number"
+                                        step="0.0001"
+                                        required
+                                        value={formLon}
+                                        onChange={(e) => setFormLon(e.target.value)}
+                                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono text-white focus:border-sky-500 focus:outline-none"
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Bản đồ mini chọn tọa độ */}
+                            <div className="space-y-1.5">
+                                <div className="flex items-center justify-between text-xs text-slate-400">
+                                    <span>Chọn nhanh trên bản đồ (chấm xanh lá là vị trí trạm mới)</span>
+                                    <span className="font-mono text-emerald-400">
+                                        {pickerPos.lat.toFixed(4)}, {pickerPos.lon.toFixed(4)}
+                                    </span>
+                                </div>
+                                <div className="h-52 rounded-xl overflow-hidden border border-slate-800 map-basemap-dark">
+                                    <MapContainer center={[21.03, 105.802]} zoom={14} scrollWheelZoom={true}>
+                                        <TileLayer
+                                            attribution="Tiles &copy; Esri"
+                                            url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
+                                        />
+                                        <CoordinatePicker
+                                            position={pickerPos}
+                                            stations={stations}
+                                            onPick={(lat, lon) => {
+                                                setFormLat(String(lat));
+                                                setFormLon(String(lon));
+                                            }}
+                                        />
+                                    </MapContainer>
+                                </div>
+                            </div>
+
+                            <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={formActive}
+                                    onChange={(e) => setFormActive(e.target.checked)}
+                                    className="rounded border-slate-700 bg-slate-950 text-sky-500 focus:ring-sky-500"
+                                />
+                                Kích hoạt trạm ngay sau khi tạo (`IsActive = true`)
+                            </label>
+
+                            <div className="pt-2 flex items-center justify-end gap-2.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsAddOpen(false)}
+                                    className="px-4 py-2 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
+                                >
+                                    Hủy
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={creating}
+                                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white transition-colors"
+                                >
+                                    {creating ? 'Đang lưu...' : 'Lưu trạm vào hệ thống'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
