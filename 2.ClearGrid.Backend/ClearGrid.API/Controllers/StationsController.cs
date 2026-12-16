@@ -1,6 +1,8 @@
 using ClearGrid.API.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using ClearGrid.API.Models;
+using Microsoft.AspNetCore.Authorization;
 
 namespace ClearGrid.API.Controllers;
 
@@ -55,6 +57,8 @@ public class StationsController : ControllerBase
         return Ok(result);
     }
 
+    [Authorize(Roles = "Admin")]
+
     // PUT: /api/stations/{id}/toggle
     [HttpPut("{id}/toggle")]
     public async Task<IActionResult> ToggleStation(int id)
@@ -73,5 +77,33 @@ public class StationsController : ControllerBase
             station.Name,
             station.IsActive
         });
+    }
+    public sealed record CreateStationRequest(string StationCode, string Name, double Latitude, double Longitude, bool IsActive = true);
+
+    // POST: /api/stations
+    [Authorize(Roles = "Admin")]
+    [HttpPost]
+    public async Task<IActionResult> CreateStation([FromBody] CreateStationRequest req)
+    {
+        var code = req.StationCode.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(req.Name))
+            return BadRequest(new { message = "StationCode và Name không được để trống." });
+
+        if (await _context.Stations.AnyAsync(s => s.StationCode == code))
+            return BadRequest(new { message = $"Mã trạm {code} đã tồn tại." });
+
+        var station = new Station
+        {
+            StationCode = code,
+            Name = req.Name.Trim(),
+            Latitude = req.Latitude,
+            Longitude = req.Longitude,
+            IsActive = req.IsActive
+        };
+
+        _context.Stations.Add(station);
+        await _context.SaveChangesAsync();
+
+        return Ok(station);
     }
 }

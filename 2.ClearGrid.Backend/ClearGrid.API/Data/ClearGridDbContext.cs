@@ -10,4 +10,6 @@ public class ClearGridDbContext : DbContext
     public DbSet<Station> Stations => Set<Station>();
     public DbSet<WeatherLog> WeatherLogs => Set<WeatherLog>();
     public DbSet<GridCell> GridCells => Set<GridCell>();
+    public DbSet<User> Users => Set<User>();
+    public DbSet<GridTrafficLog> GridTrafficLogs => Set<GridTrafficLog>();
 }

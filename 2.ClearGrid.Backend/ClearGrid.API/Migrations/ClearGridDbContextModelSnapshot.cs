@@ -49,6 +49,44 @@ namespace ClearGrid.API.Migrations
                     b.ToTable("GridCells");
                 });
 
+            modelBuilder.Entity("ClearGrid.API.Models.GridTrafficLog", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AlertLevel")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<double>("FloodDepthMm")
+                        .HasColumnType("float");
+
+                    b.Property<int>("GridCellId")
+                        .HasColumnType("int");
+
+                    b.Property<double>("InterpolatedRain")
+                        .HasColumnType("float");
+
+                    b.Property<string>("Recommendation")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("datetime2");
+
+                    b.Property<double>("WtiiScore")
+                        .HasColumnType("float");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GridCellId");
+
+                    b.ToTable("GridTrafficLogs");
+                });
+
             modelBuilder.Entity("ClearGrid.API.Models.Station", b =>
                 {
                     b.Property<int>("Id")
@@ -79,6 +117,35 @@ namespace ClearGrid.API.Migrations
                     b.ToTable("Stations");
                 });
 
+            modelBuilder.Entity("ClearGrid.API.Models.User", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("FullName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Users");
+                });
+
             modelBuilder.Entity("ClearGrid.API.Models.WeatherLog", b =>
                 {
                     b.Property<int>("Id")
@@ -107,6 +174,17 @@ namespace ClearGrid.API.Migrations
                     b.HasIndex("StationId");
 
                     b.ToTable("WeatherLogs");
+                });
+
+            modelBuilder.Entity("ClearGrid.API.Models.GridTrafficLog", b =>
+                {
+                    b.HasOne("ClearGrid.API.Models.GridCell", "GridCell")
+                        .WithMany()
+                        .HasForeignKey("GridCellId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("GridCell");
                 });
 
             modelBuilder.Entity("ClearGrid.API.Models.WeatherLog", b =>

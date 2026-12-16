@@ -4,6 +4,8 @@ using ClearGrid.API.Data;
 using ClearGrid.API.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using ClearGrid.API.Models;
+
 
 namespace ClearGrid.API.Controllers;
 
@@ -150,4 +152,54 @@ public class WeatherController : ControllerBase
             })
         });
     }
+    public sealed record IngestWeatherRequest(string StationCode, double RawRainfall, DateTime? Timestamp = null);
+
+    // POST: /api/weather/ingest
+    [HttpPost("ingest")]
+    public async Task<IActionResult> IngestRealData([FromBody] IngestWeatherRequest req)
+    {
+        var code = req.StationCode.Trim().ToUpperInvariant();
+        var station = await _context.Stations.FirstOrDefaultAsync(s => s.StationCode.ToUpper() == code);
+        if (station == null)
+            return NotFound(new { message = $"Không tìm thấy trạm {code}." });
+
+        var recentLogs = await _context.WeatherLogs
+            .Where(w => w.StationId == station.Id)
+            .OrderByDescending(w => w.Timestamp)
+            .Take(10)
+            .OrderBy(w => w.Timestamp)
+            .Select(w => new CleansingPointInput(w.Timestamp, w.RawRainfall))
+            .ToListAsync();
+
+        var ts = req.Timestamp ?? DateTime.Now;
+        recentLogs.Add(new CleansingPointInput(ts, req.RawRainfall));
+
+        var cleansed = _cleansingService.CleanseSeries(recentLogs);
+        var latest = cleansed.Last();
+
+        var log = new WeatherLog
+        {
+            StationId = station.Id,
+            Timestamp = latest.Timestamp,
+            RawRainfall = latest.RawRainfall,
+            CleanedRainfall = latest.CleanedRainfall,
+            IsAnomaly = latest.IsAnomaly
+        };
+
+        _context.WeatherLogs.Add(log);
+        await _context.SaveChangesAsync();
+
+        return Ok(new
+        {
+            log.Id,
+            stationCode = station.StationCode,
+            timestamp = log.Timestamp.ToString("HH:mm:ss"),
+            log.RawRainfall,
+            log.CleanedRainfall,
+            log.IsAnomaly,
+            latest.AnomalyType,
+            latest.AnomalyReason
+        });
+    }
+    
 }
