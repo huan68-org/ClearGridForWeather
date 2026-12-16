@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
     Chart as ChartJS,
     CategoryScale,
@@ -11,8 +11,7 @@ import {
     Legend
 } from 'chart.js';
 import { Line } from 'react-chartjs-2';
-import mockSeries from '../mocks/mockWeatherSeries.json';
-import mockStations from '../mocks/mockStations.json';
+import { downloadExperimentCsv, fetchStations, fetchWeatherSeries } from '../services/apiClient';
 import {
     Download,
     Activity,
@@ -20,7 +19,8 @@ import {
     Thermometer,
     Zap,
     AlertOctagon,
-    CheckCircle2
+    CheckCircle2,
+    Database
 } from 'lucide-react';
 
 ChartJS.register(
@@ -37,32 +37,69 @@ ChartJS.register(
 const ANOMALY_FILTERS = ['ALL', 'Spike', 'OutOfRange'];
 
 export default function CleansingChartPage() {
+    const [stations, setStations] = useState([]);
     const [selectedStation, setSelectedStation] = useState('ST03');
+    const [series, setSeries] = useState([]);
+    const [dataSource, setDataSource] = useState('api');
+    const [loadedStation, setLoadedStation] = useState('');
     const [showRaw, setShowRaw] = useState(true);
     const [showClean, setShowClean] = useState(true);
     const [showTemp, setShowTemp] = useState(false);
     const [anomalyFilter, setAnomalyFilter] = useState('ALL');
+    const loading = loadedStation !== selectedStation;
 
-    const anomalies = useMemo(() => mockSeries.filter((d) => d.isAnomaly), []);
+    useEffect(() => {
+        let active = true;
+        fetchStations().then(({ data }) => {
+            if (active) setStations(data);
+        });
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    useEffect(() => {
+        let active = true;
+        fetchWeatherSeries(selectedStation).then(({ data, source }) => {
+            if (!active) return;
+            setSeries(data);
+            setDataSource(source);
+            setLoadedStation(selectedStation);
+        });
+        return () => {
+            active = false;
+        };
+    }, [selectedStation]);
+
+    const anomalies = useMemo(() => series.filter((d) => d.isAnomaly), [series]);
 
     const summary = useMemo(() => {
-        const peakAnomaly = anomalies.reduce(
-            (max, curr) => (Math.abs(curr.rawRainfall) > Math.abs(max.rawRainfall) ? curr : max),
-            anomalies[0]
-        );
-        const avgTemp = (
-            mockSeries.reduce((acc, item) => acc + item.temperature, 0) / mockSeries.length
-        ).toFixed(1);
-        const cleanPeak = Math.max(...mockSeries.map((d) => d.cleanedRainfall));
+        const peakAnomaly =
+            anomalies.length > 0
+                ? anomalies.reduce(
+                      (max, curr) =>
+                          Math.abs(curr.rawRainfall) > Math.abs(max.rawRainfall) ? curr : max,
+                      anomalies[0]
+                  )
+                : null;
+        const avgTemp =
+            series.length > 0
+                ? (
+                      series.reduce((acc, item) => acc + Number(item.temperature ?? 26.5), 0) /
+                      series.length
+                  ).toFixed(1)
+                : '0.0';
+        const anomalyRate =
+            series.length > 0 ? Math.round((anomalies.length / series.length) * 100) : 0;
+
         return {
-            totalSamples: mockSeries.length,
+            totalSamples: series.length,
             anomalyCount: anomalies.length,
-            anomalyRate: Math.round((anomalies.length / mockSeries.length) * 100),
+            anomalyRate,
             peakAnomaly,
-            avgTemp,
-            cleanPeak
+            avgTemp
         };
-    }, [anomalies]);
+    }, [series, anomalies]);
 
     const filteredAnomalies = useMemo(() => {
         if (anomalyFilter === 'ALL') return anomalies;
@@ -75,26 +112,26 @@ export default function CleansingChartPage() {
         if (showRaw) {
             datasets.push({
                 label: 'Lượng mưa thô (RawRainfall)',
-                data: mockSeries.map((d) => d.rawRainfall),
+                data: series.map((d) => d.rawRainfall),
                 borderColor: '#FB7185',
                 backgroundColor: 'rgba(251, 113, 133, 0.25)',
                 borderWidth: 2,
                 borderDash: [6, 4],
                 tension: 0.2,
                 yAxisID: 'y',
-                pointStyle: mockSeries.map((d) => (d.isAnomaly ? 'triangle' : 'circle')),
-                pointRadius: mockSeries.map((d) => (d.isAnomaly ? 7 : 3.5)),
-                pointHoverRadius: mockSeries.map((d) => (d.isAnomaly ? 9 : 6)),
-                pointBackgroundColor: mockSeries.map((d) => (d.isAnomaly ? '#F43F5E' : '#FB7185')),
-                pointBorderColor: mockSeries.map((d) => (d.isAnomaly ? '#FFF1F2' : '#FB7185')),
-                pointBorderWidth: mockSeries.map((d) => (d.isAnomaly ? 2 : 1))
+                pointStyle: series.map((d) => (d.isAnomaly ? 'triangle' : 'circle')),
+                pointRadius: series.map((d) => (d.isAnomaly ? 7 : 3.5)),
+                pointHoverRadius: series.map((d) => (d.isAnomaly ? 9 : 6)),
+                pointBackgroundColor: series.map((d) => (d.isAnomaly ? '#F43F5E' : '#FB7185')),
+                pointBorderColor: series.map((d) => (d.isAnomaly ? '#FFF1F2' : '#FB7185')),
+                pointBorderWidth: series.map((d) => (d.isAnomaly ? 2 : 1))
             });
         }
 
         if (showClean) {
             datasets.push({
                 label: 'Sau lọc ClearGrid (CleanedRainfall)',
-                data: mockSeries.map((d) => d.cleanedRainfall),
+                data: series.map((d) => d.cleanedRainfall),
                 borderColor: '#38BDF8',
                 backgroundColor: 'rgba(56, 189, 248, 0.14)',
                 borderWidth: 2.5,
@@ -112,7 +149,7 @@ export default function CleansingChartPage() {
         if (showTemp) {
             datasets.push({
                 label: 'Nhiệt độ (°C)',
-                data: mockSeries.map((d) => d.temperature),
+                data: series.map((d) => Number(d.temperature ?? 26.5)),
                 borderColor: '#F59E0B',
                 backgroundColor: 'rgba(245, 158, 11, 0.15)',
                 borderWidth: 2,
@@ -125,10 +162,10 @@ export default function CleansingChartPage() {
         }
 
         return {
-            labels: mockSeries.map((d) => d.timestamp),
+            labels: series.map((d) => d.timestamp),
             datasets
         };
-    }, [showRaw, showClean, showTemp]);
+    }, [series, showRaw, showClean, showTemp]);
 
     const chartOptions = useMemo(
         () => ({
@@ -201,10 +238,10 @@ export default function CleansingChartPage() {
                         afterBody: (items) => {
                             if (!items.length) return '';
                             const idx = items[0].dataIndex;
-                            const row = mockSeries[idx];
+                            const row = series[idx];
                             if (!row) return '';
-                            const lines = [`Nhiệt độ: ${row.temperature} °C`];
-                            if (row.isAnomaly) {
+                            const lines = [`Nhiệt độ: ${row.temperature ?? 26.5} °C`];
+                            if (row.isAnomaly && row.anomalyReason) {
                                 lines.push(`Cảnh báo [${row.anomalyType}]: ${row.anomalyReason}`);
                             }
                             return lines;
@@ -213,27 +250,14 @@ export default function CleansingChartPage() {
                 }
             }
         }),
-        [showTemp]
+        [series, showTemp]
     );
 
-    const exportCsvForRStudio = () => {
-        const headers = 'Timestamp,RawRainfall,CleanedRainfall,Temperature,IsAnomaly,AnomalyType\n';
-        const rows = mockSeries
-            .map(
-                (r) =>
-                    `${r.timestamp},${r.rawRainfall},${r.cleanedRainfall},${r.temperature},${r.isAnomaly},${r.anomalyType}`
-            )
-            .join('\n');
-        const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `experiment_data_${selectedStation}.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
+    const exportCsvForRStudio = async () => {
+        await downloadExperimentCsv(selectedStation, series);
     };
 
-    const currentStationObj = mockStations.find((s) => s.stationCode === selectedStation);
+    const currentStationObj = stations.find((s) => s.stationCode === selectedStation);
 
     return (
         <div className="space-y-6">
@@ -243,7 +267,7 @@ export default function CleansingChartPage() {
                     <p className="text-xs text-slate-400">Số mẫu quan trắc</p>
                     <p className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
                         {summary.totalSamples}{' '}
-                        <span className="text-xs font-sans font-normal text-slate-400">điểm (14:00–14:55)</span>
+                        <span className="text-xs font-sans font-normal text-slate-400">điểm (5 phút/mẫu)</span>
                     </p>
                 </div>
 
@@ -265,12 +289,18 @@ export default function CleansingChartPage() {
                         <p className="text-xs text-slate-400">Đỉnh nhiễu lớn nhất</p>
                         <Activity className="w-4 h-4 text-sky-400" aria-hidden="true" />
                     </div>
-                    <p className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
-                        <span className="text-rose-400">{summary.peakAnomaly.rawRainfall}</span>
-                        <span className="text-slate-500 mx-1.5">→</span>
-                        <span className="text-emerald-400">{summary.peakAnomaly.cleanedRainfall}</span>{' '}
-                        <span className="text-xs font-sans font-normal text-slate-400">mm/h</span>
-                    </p>
+                    {summary.peakAnomaly ? (
+                        <p className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
+                            <span className="text-rose-400">{summary.peakAnomaly.rawRainfall}</span>
+                            <span className="text-slate-500 mx-1.5">→</span>
+                            <span className="text-emerald-400">{summary.peakAnomaly.cleanedRainfall}</span>{' '}
+                            <span className="text-xs font-sans font-normal text-slate-400">mm/h</span>
+                        </p>
+                    ) : (
+                        <p className="text-sm font-semibold text-emerald-400 mt-2">
+                            Không phát hiện nhiễu
+                        </p>
+                    )}
                 </div>
 
                 <div className="bg-slate-900/90 border border-slate-800/90 p-4 rounded-2xl shadow-panel">
@@ -296,12 +326,23 @@ export default function CleansingChartPage() {
                         onChange={(e) => setSelectedStation(e.target.value)}
                         className="bg-slate-950 border border-slate-700/80 rounded-xl px-3.5 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
                     >
-                        {mockStations.map((s) => (
+                        {stations.map((s) => (
                             <option key={s.stationCode} value={s.stationCode}>
                                 {s.stationCode} - {s.name}
                             </option>
                         ))}
                     </select>
+
+                    <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
+                            dataSource === 'api'
+                                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                                : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                        }`}
+                    >
+                        <Database className="w-3 h-3" aria-hidden="true" />
+                        {dataSource === 'api' ? 'SQL Server API' : 'Mock Fallback'}
+                    </span>
 
                     {currentStationObj?.hasAnomaly && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30">
@@ -353,8 +394,9 @@ export default function CleansingChartPage() {
 
                     <button
                         type="button"
+                        disabled={series.length === 0}
                         onClick={exportCsvForRStudio}
-                        className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors shadow-lg shadow-emerald-600/20"
+                        className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors shadow-lg shadow-emerald-600/20"
                     >
                         <Download className="w-4 h-4" aria-hidden="true" />
                         Xuất experiment_data.csv (RStudio)
@@ -370,7 +412,7 @@ export default function CleansingChartPage() {
                             Biểu đồ đối chiếu tín hiệu trước và sau Pipeline lọc nhiễu 4 quy tắc ({selectedStation})
                         </h3>
                         <p className="text-xs text-slate-400 mt-0.5">
-                            Điểm tam giác đỏ đánh dấu mẫu bất thường (Spike / OutOfRange) đã được thay thế bằng giá trị nội suy sạch.
+                            Điểm tam giác đỏ đánh dấu mẫu bất thường (Spike / OutOfRange) đã được thay thế bằng giá trị sạch.
                         </p>
                     </div>
                     <span className="inline-flex items-center gap-1.5 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1 rounded-lg self-start sm:self-auto">
@@ -379,7 +421,15 @@ export default function CleansingChartPage() {
                     </span>
                 </div>
                 <div className="h-80 sm:h-96">
-                    {!showRaw && !showClean && !showTemp ? (
+                    {loading ? (
+                        <div className="h-full flex items-center justify-center text-sm text-slate-400">
+                            Đang tải chuỗi thời gian của trạm {selectedStation}...
+                        </div>
+                    ) : series.length === 0 ? (
+                        <div className="h-full flex items-center justify-center border border-dashed border-slate-800 rounded-xl text-sm text-slate-400">
+                            Trạm {selectedStation} chưa có log dữ liệu mưa trong CSDL.
+                        </div>
+                    ) : !showRaw && !showClean && !showTemp ? (
                         <div className="h-full flex flex-col items-center justify-center border border-dashed border-slate-800 rounded-xl text-center p-6">
                             <p className="text-sm text-slate-300 font-medium">
                                 Tất cả chuỗi dữ liệu đang bị ẩn.
@@ -410,7 +460,7 @@ export default function CleansingChartPage() {
                             Nhật ký phát hiện và cách ly dữ liệu bất thường (IS_ANOMALY = TRUE)
                         </h3>
                         <p className="text-xs text-slate-400 mt-0.5">
-                            Hiển thị chi tiết các mẫu bị bộ lọc 4 quy tắc chặn và giá trị khôi phục tương ứng.
+                            Hiển thị chi tiết các mẫu bị bộ lọc 4 quy tắc chặn tại trạm {selectedStation}.
                         </p>
                     </div>
 
@@ -444,36 +494,46 @@ export default function CleansingChartPage() {
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/70">
-                            {filteredAnomalies.map((item, idx) => (
-                                <tr key={idx} className="hover:bg-slate-800/35 transition-colors">
-                                    <td className="py-3.5 px-5 font-mono text-slate-200 tabular-nums">
-                                        {item.timestamp}
+                            {filteredAnomalies.length === 0 ? (
+                                <tr>
+                                    <td colSpan={5} className="py-10 px-6 text-center text-sm text-slate-400">
+                                        Trạm {selectedStation} không ghi nhận điểm nhiễu phù hợp bộ lọc hiện tại.
                                     </td>
-                                    <td className="py-3.5 px-4 font-mono font-bold text-rose-400 tabular-nums">
-                                        {item.rawRainfall} mm/h
-                                    </td>
-                                    <td className="py-3.5 px-4 font-mono font-bold text-emerald-400 tabular-nums">
-                                        {item.cleanedRainfall} mm/h
-                                    </td>
-                                    <td className="py-3.5 px-4">
-                                        <span
-                                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full border ${
-                                                item.anomalyType === 'Spike'
-                                                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                                                    : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                                            }`}
-                                        >
-                                            {item.anomalyType === 'Spike' ? (
-                                                <Zap className="w-3 h-3" aria-hidden="true" />
-                                            ) : (
-                                                <AlertOctagon className="w-3 h-3" aria-hidden="true" />
-                                            )}
-                                            {item.anomalyType}
-                                        </span>
-                                    </td>
-                                    <td className="py-3.5 px-5 text-slate-200">{item.anomalyReason}</td>
                                 </tr>
-                            ))}
+                            ) : (
+                                filteredAnomalies.map((item, idx) => (
+                                    <tr key={idx} className="hover:bg-slate-800/35 transition-colors">
+                                        <td className="py-3.5 px-5 font-mono text-slate-200 tabular-nums">
+                                            {item.timestamp}
+                                        </td>
+                                        <td className="py-3.5 px-4 font-mono font-bold text-rose-400 tabular-nums">
+                                            {item.rawRainfall} mm/h
+                                        </td>
+                                        <td className="py-3.5 px-4 font-mono font-bold text-emerald-400 tabular-nums">
+                                            {item.cleanedRainfall} mm/h
+                                        </td>
+                                        <td className="py-3.5 px-4">
+                                            <span
+                                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full border ${
+                                                    item.anomalyType === 'Spike'
+                                                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                                        : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                                }`}
+                                            >
+                                                {item.anomalyType === 'Spike' ? (
+                                                    <Zap className="w-3 h-3" aria-hidden="true" />
+                                                ) : (
+                                                    <AlertOctagon className="w-3 h-3" aria-hidden="true" />
+                                                )}
+                                                {item.anomalyType || 'Anomaly'}
+                                            </span>
+                                        </td>
+                                        <td className="py-3.5 px-5 text-slate-200">
+                                            {item.anomalyReason || 'Phát hiện dị thường bởi bộ lọc'}
+                                        </td>
+                                    </tr>
+                                ))
+                            )}
                         </tbody>
                     </table>
                 </div>

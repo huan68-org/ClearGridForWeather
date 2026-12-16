@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import initialStations from '../mocks/mockStations.json';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { fetchStations, toggleStationById } from '../services/apiClient';
 import {
     Radio,
     AlertTriangle,
@@ -9,7 +9,9 @@ import {
     ShieldAlert,
     Activity,
     RotateCcw,
-    MapPin
+    MapPin,
+    Database,
+    RefreshCw
 } from 'lucide-react';
 
 const STATUS_FILTERS = [
@@ -20,38 +22,90 @@ const STATUS_FILTERS = [
 ];
 
 export default function StationManagementPage() {
-    const [stations, setStations] = useState(initialStations);
+    const [stations, setStations] = useState([]);
+    const [dataSource, setDataSource] = useState('api');
+    const [loading, setLoading] = useState(true);
+    const [togglingId, setTogglingId] = useState(null);
+    const [actionError, setActionError] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState('ALL');
 
-    const toggleStation = (id) => {
-        setStations((prev) =>
-            prev.map((st) => (st.id === id ? { ...st, isActive: !st.isActive } : st))
-        );
+    const loadStations = useCallback(async () => {
+        setLoading(true);
+        setActionError('');
+        const { data, source } = await fetchStations();
+        setStations(data);
+        setDataSource(source);
+        setLoading(false);
+    }, []);
+
+    useEffect(() => {
+        let active = true;
+        fetchStations().then(({ data, source }) => {
+            if (!active) return;
+            setStations(data);
+            setDataSource(source);
+            setLoading(false);
+        });
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    const handleToggleStation = async (st) => {
+        setActionError('');
+        setTogglingId(st.id);
+        try {
+            const updated = await toggleStationById(st.id, dataSource);
+            if (updated) {
+                await loadStations();
+            } else {
+                setStations((prev) =>
+                    prev.map((item) =>
+                        item.id === st.id ? { ...item, isActive: !item.isActive } : item
+                    )
+                );
+            }
+        } catch {
+            setActionError(`Không thể cập nhật trạng thái trạm ${st.stationCode} trên Backend.`);
+        } finally {
+            setTogglingId(null);
+        }
     };
 
-    const resetStations = () => {
-        setStations(initialStations);
+    const resetFilters = () => {
         setSearchQuery('');
         setStatusFilter('ALL');
     };
 
     const stats = useMemo(() => {
+        if (stations.length === 0) {
+            return {
+                total: 0,
+                activeCount: 0,
+                onlineRatio: 0,
+                anomalyCount: 0,
+                maxSpikeStation: null,
+                suppressedDelta: 0
+            };
+        }
         const activeCount = stations.filter((s) => s.isActive).length;
-        const anomalyStations = stations.filter((s) => s.hasAnomaly);
-        const maxSpikeStation = stations.reduce(
-            (best, curr) =>
-                curr.lastRawRain - curr.lastCleanRain > best.lastRawRain - best.lastCleanRain
-                    ? curr
-                    : best,
-            stations[0]
-        );
-        const suppressedDelta = +(maxSpikeStation.lastRawRain - maxSpikeStation.lastCleanRain).toFixed(1);
+        const anomalyCount = stations.filter((s) => s.hasAnomaly).length;
+        const maxSpikeStation = stations.reduce((best, curr) => {
+            const currDiff = Math.abs((curr.lastRawRain ?? 0) - (curr.lastCleanRain ?? 0));
+            const bestDiff = Math.abs((best.lastRawRain ?? 0) - (best.lastCleanRain ?? 0));
+            return currDiff > bestDiff ? curr : best;
+        }, stations[0]);
+
+        const suppressedDelta = +(
+            (maxSpikeStation.lastRawRain ?? 0) - (maxSpikeStation.lastCleanRain ?? 0)
+        ).toFixed(1);
+
         return {
             total: stations.length,
             activeCount,
             onlineRatio: Math.round((activeCount / stations.length) * 100),
-            anomalyCount: anomalyStations.length,
+            anomalyCount,
             maxSpikeStation,
             suppressedDelta
         };
@@ -73,10 +127,7 @@ export default function StationManagementPage() {
         });
     }, [stations, searchQuery, statusFilter]);
 
-    const hasModifications =
-        searchQuery.trim() !== '' ||
-        statusFilter !== 'ALL' ||
-        stations.some((st, idx) => st.isActive !== initialStations[idx].isActive);
+    const hasFilters = searchQuery.trim() !== '' || statusFilter !== 'ALL';
 
     return (
         <div className="space-y-6">
@@ -85,9 +136,10 @@ export default function StationManagementPage() {
                 <div className="bg-slate-900/90 border border-slate-800/90 p-5 rounded-2xl shadow-panel">
                     <div className="flex items-start justify-between gap-3">
                         <div>
-                            <p className="text-xs font-medium text-slate-400">Tổng số Trạm giả lập</p>
+                            <p className="text-xs font-medium text-slate-400">Tổng số Trạm quan trắc</p>
                             <p className="text-2xl font-bold text-white mt-1.5 font-mono tabular-nums">
-                                {stats.total} <span className="text-sm font-sans font-normal text-slate-400">Trạm</span>
+                                {stats.total}{' '}
+                                <span className="text-sm font-sans font-normal text-slate-400">Trạm</span>
                             </p>
                         </div>
                         <div className="p-2.5 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/20">
@@ -137,7 +189,7 @@ export default function StationManagementPage() {
                         </div>
                     </div>
                     <p className="text-xs text-rose-300/90 mt-3">
-                        Đã cách ly khỏi phép nội suy IDW
+                        Đã cách ly mẫu lỗi khỏi phép nội suy IDW
                     </p>
                 </div>
 
@@ -146,7 +198,8 @@ export default function StationManagementPage() {
                         <div>
                             <p className="text-xs font-medium text-slate-400">Biên độ nhiễu đã triệt tiêu</p>
                             <p className="text-2xl font-bold text-amber-400 mt-1.5 font-mono tabular-nums">
-                                -{stats.suppressedDelta} <span className="text-xs font-normal text-slate-400">mm/h</span>
+                                {stats.suppressedDelta > 0 ? `-${stats.suppressedDelta}` : `${Math.abs(stats.suppressedDelta)}`}{' '}
+                                <span className="text-xs font-normal text-slate-400">mm/h</span>
                             </p>
                         </div>
                         <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
@@ -154,21 +207,50 @@ export default function StationManagementPage() {
                         </div>
                     </div>
                     <p className="text-xs text-slate-400 mt-3 font-mono tabular-nums">
-                        {stats.maxSpikeStation.stationCode}: {stats.maxSpikeStation.lastRawRain} →{' '}
-                        <span className="text-emerald-400">{stats.maxSpikeStation.lastCleanRain} mm/h</span>
+                        {stats.maxSpikeStation ? (
+                            <>
+                                {stats.maxSpikeStation.stationCode}: {Number(stats.maxSpikeStation.lastRawRain ?? 0)} →{' '}
+                                <span className="text-emerald-400">
+                                    {Number(stats.maxSpikeStation.lastCleanRain ?? 0)} mm/h
+                                </span>
+                            </>
+                        ) : (
+                            'Đang tải dữ liệu...'
+                        )}
                     </p>
                 </div>
             </section>
 
+            {actionError && (
+                <div
+                    role="alert"
+                    className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200"
+                >
+                    {actionError}
+                </div>
+            )}
+
             {/* Station List Table Card */}
             <section className="bg-slate-900/90 border border-slate-800/90 rounded-2xl overflow-hidden shadow-panel">
                 <div className="p-5 border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                    <div>
-                        <h3 className="font-semibold text-white text-sm sm:text-base">
-                            Danh sách 6 điểm đo thời tiết giả lập quanh ĐH GTVT
-                        </h3>
-                        <p className="text-xs text-slate-400 mt-0.5">
-                            Bật/tắt trạm để kiểm thử khả năng chịu lỗi của lưới nội suy không gian IDW.
+                    <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <h3 className="font-semibold text-white text-sm sm:text-base">
+                                Danh sách {stats.total || 6} điểm đo thời tiết quanh ĐH GTVT
+                            </h3>
+                            <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
+                                    dataSource === 'api'
+                                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                                        : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                                }`}
+                            >
+                                <Database className="w-3 h-3" aria-hidden="true" />
+                                {dataSource === 'api' ? 'SQL Server API (5080)' : 'Mock Fallback'}
+                            </span>
+                        </div>
+                        <p className="text-xs text-slate-400">
+                            Bật/tắt trạm ghi trực tiếp xuống SQL Server để kiểm thử khả năng chịu lỗi của lưới IDW.
                         </p>
                     </div>
 
@@ -205,14 +287,25 @@ export default function StationManagementPage() {
                             ))}
                         </div>
 
-                        {hasModifications && (
+                        <button
+                            type="button"
+                            onClick={loadStations}
+                            disabled={loading}
+                            aria-label="Làm mới danh sách trạm từ API"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-50"
+                        >
+                            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                            Làm mới
+                        </button>
+
+                        {hasFilters && (
                             <button
                                 type="button"
-                                onClick={resetStations}
+                                onClick={resetFilters}
                                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
                             >
                                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                                Khôi phục
+                                Xóa lọc
                             </button>
                         )}
                     </div>
@@ -232,7 +325,13 @@ export default function StationManagementPage() {
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/70">
-                            {filteredStations.length === 0 ? (
+                            {loading ? (
+                                <tr>
+                                    <td colSpan={7} className="py-12 px-6 text-center text-sm text-slate-400">
+                                        Đang tải danh sách trạm từ máy chủ...
+                                    </td>
+                                </tr>
+                            ) : filteredStations.length === 0 ? (
                                 <tr>
                                     <td colSpan={7} className="py-12 px-6 text-center">
                                         <p className="text-sm text-slate-300 font-medium">
@@ -240,7 +339,7 @@ export default function StationManagementPage() {
                                         </p>
                                         <button
                                             type="button"
-                                            onClick={resetStations}
+                                            onClick={resetFilters}
                                             className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-colors"
                                         >
                                             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -250,13 +349,15 @@ export default function StationManagementPage() {
                                 </tr>
                             ) : (
                                 filteredStations.map((st) => {
-                                    const delta = +(st.lastRawRain - st.lastCleanRain).toFixed(1);
+                                    const rawVal = Number(st.lastRawRain ?? 0);
+                                    const cleanVal = Number(st.lastCleanRain ?? 0);
+                                    const delta = +(rawVal - cleanVal).toFixed(1);
                                     return (
                                         <tr
                                             key={st.id}
                                             className={`transition-colors ${
                                                 !st.isActive
-                                                    ? 'bg-slate-950/40 opacity-70 hover:opacity-100'
+                                                    ? 'bg-slate-950/40 opacity-75 hover:opacity-100'
                                                     : st.hasAnomaly
                                                         ? 'bg-rose-500/[0.04] hover:bg-rose-500/[0.08]'
                                                         : 'hover:bg-slate-800/35'
@@ -271,7 +372,7 @@ export default function StationManagementPage() {
                                                 {st.name}
                                             </td>
                                             <td className="py-3.5 px-4 font-mono text-xs text-slate-400 tabular-nums">
-                                                {st.latitude.toFixed(4)}, {st.longitude.toFixed(4)}
+                                                {Number(st.latitude).toFixed(4)}, {Number(st.longitude).toFixed(4)}
                                             </td>
                                             <td className="py-3.5 px-4 font-mono tabular-nums">
                                                 <span
@@ -281,19 +382,19 @@ export default function StationManagementPage() {
                                                             : 'text-slate-200'
                                                     }
                                                 >
-                                                    {st.lastRawRain.toFixed(1)}
+                                                    {rawVal.toFixed(1)}
                                                 </span>
                                                 <span className="text-xs text-slate-500 ml-1">mm/h</span>
                                             </td>
                                             <td className="py-3.5 px-4 font-mono tabular-nums">
                                                 <div className="flex items-center gap-2">
                                                     <span className="font-semibold text-emerald-400">
-                                                        {st.lastCleanRain.toFixed(1)}
+                                                        {cleanVal.toFixed(1)}
                                                     </span>
                                                     <span className="text-xs text-slate-500">mm/h</span>
-                                                    {delta > 0 && (
+                                                    {delta !== 0 && (
                                                         <span className="text-[11px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">
-                                                            -{delta}
+                                                            {delta > 0 ? `-${delta}` : `+${Math.abs(delta)}`}
                                                         </span>
                                                     )}
                                                 </div>
@@ -307,7 +408,7 @@ export default function StationManagementPage() {
                                                 ) : st.hasAnomaly ? (
                                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">
                                                         <ShieldAlert className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
-                                                        Nhiễu Spike · Cách ly
+                                                        Nhiễu · Cách ly
                                                     </span>
                                                 ) : (
                                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
@@ -319,9 +420,10 @@ export default function StationManagementPage() {
                                             <td className="py-3.5 px-5 text-right">
                                                 <button
                                                     type="button"
-                                                    onClick={() => toggleStation(st.id)}
+                                                    disabled={togglingId === st.id}
+                                                    onClick={() => handleToggleStation(st)}
                                                     aria-pressed={st.isActive}
-                                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-50 ${
                                                         st.isActive
                                                             ? 'bg-slate-800/90 hover:bg-rose-500/15 text-slate-200 hover:text-rose-300 border-slate-700 hover:border-rose-500/40'
                                                             : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'

@@ -1,6 +1,26 @@
-@ClearGrid.API_HostAddress = http://localhost:5293
+@ClearGrid.API_HostAddress = http://localhost:5080
 
-GET {{ClearGrid.API_HostAddress}}/weatherforecast/
+GET {{ClearGrid.API_HostAddress}}/api/stations
 Accept: application/json
 
 ###
+
+GET {{ClearGrid.API_HostAddress}}/api/weather/series?stationCode=ST03
+Accept: application/json
+
+###
+
+GET {{ClearGrid.API_HostAddress}}/api/weather/export-csv?stationCode=ST03
+Accept: text/csv
+
+###
+
+POST {{ClearGrid.API_HostAddress}}/api/weather/cleanse-test
+Content-Type: application/json
+
+[12.0, 18.5, 28.0, 185.0, 42.0, 58.0, -15.0, 68.5, 72.0, 345.0, 55.0, 62.5]
+
+###
+
+GET {{ClearGrid.API_HostAddress}}/api/grids?scenario=NOISY
+Accept: application/json

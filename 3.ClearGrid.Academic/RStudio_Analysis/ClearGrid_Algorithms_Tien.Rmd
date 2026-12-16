@@ -1,0 +1,343 @@
+---
+title: "Báo cáo Thuật toán Lọc nhiễu Cảm biến & Nội suy Không gian IDW (ClearGrid UTC)"
+author: "Nhóm NCKH Khoa CNTT K65 — Phụ trách lõi khoa học: Tiến"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center"
+)
+source("cleargrid_algorithms.R", encoding = "UTF-8")
+dir.create("figures", showWarnings = FALSE, recursive = TRUE)
+```
+
+# Tổng quan Khoa học & Mục tiêu
+
+Đề tài **ClearGrid UTC** giải quyết bài toán cảnh báo ngập cục bộ tại khu vực **Quận Cầu Giấy — Trường Đại học Giao thông Vận tải (UTC)** thông qua chuỗi xử lý tín hiệu gồm 3 tầng:
+
+1. **Lọc nhiễu cảm biến 4 quy tắc** nhằm phát hiện và cách ly các mẫu đo lỗi (`OutOfRange`, `Spike`, `Flatline`, `ZScore`) trước khi đưa vào tính toán.
+2. **Nội suy không gian IDW (*Inverse Distance Weighting*)** từ mạng lưới **6 trạm quan trắc** (`ST01`–`ST06`) sang **9 ô lưới giao thông $3 \times 3$** (`G01`–`G09`).
+3. **Mô hình hóa độ sâu ngập lụt ($\text{FloodDepth}$) và chỉ số rủi ro giao thông ($\text{WTII}$)** dựa trên đặc trưng địa hình và năng lực thoát nước từng nút giao.
+
+---
+
+# Mô hình Toán học (LaTeX)
+
+## Pipeline Lọc nhiễu 4 Quy tắc
+
+Gọi $R^{\text{raw}}_t$ là lượng mưa thô tại mốc thời gian $t$ (đơn vị $\text{mm/h}$, chu kỳ $\Delta t = 5\text{ phút}$), và $R^{\text{clean}}_{t-1}$ là giá trị sạch gần nhất trước đó.
+
+### Quy tắc 1: Kiểm tra ngưỡng vật lý (*OutOfRange*)
+
+Cảm biến mưa đô thị hoạt động trong miền giá trị hợp lệ $[R_{\min}, R_{\max}] = [0, 300]\text{ mm/h}$:
+
+$$
+\text{Flag}_{\text{range}}(t) =
+\begin{cases}
+1, & \text{nếu } R^{\text{raw}}_t < 0 \text{ hoặc } R^{\text{raw}}_t > 300 \\
+0, & \text{ngược lại}
+\end{cases}
+$$
+
+### Quy tắc 2: Kiểm tra bước nhảy đột ngột theo đạo hàm bậc 1 (*Spike*)
+
+Tốc độ biến thiên lượng mưa tức thời giữa hai mốc liên tiếp không được vượt quá ngưỡng vật lý $\theta_{\text{deriv}} = 25\text{ mm/h/phút}$:
+
+$$
+\left| \frac{R^{\text{raw}}_t - R^{\text{clean}}_{t-1}}{\Delta t} \right| > \theta_{\text{deriv}}
+\iff \left| R^{\text{raw}}_t - R^{\text{clean}}_{t-1} \right| > 125\text{ mm/h} \quad (\text{với } \Delta t = 5)
+$$
+
+### Quy tắc 3: Phát hiện kẹt cảm biến (*Flatline*)
+
+Khi trời đang có mưa ($R^{\text{raw}}_t > 0.5\text{ mm/h}$) nhưng giá trị đo đứng im hoàn toàn trong $k \ge 4$ chu kỳ liên tiếp ($R^{\text{raw}}_t = R^{\text{raw}}_{t-1} = \dots = R^{\text{raw}}_{t-k+1}$), cảm biến được xác định bị treo/kẹt.
+
+### Quy tắc 4: Ngoại lai thống kê Z-Score trượt (*Sliding Z-Score*)
+
+Trên cửa sổ trượt gồm $W = 5$ giá trị sạch gần nhất $\mathcal{W}_t = \{R^{\text{clean}}_{t-W}, \dots, R^{\text{clean}}_{t-1}\}$ với trung bình $\mu_W$ và độ lệch chuẩn $\sigma_W$:
+
+$$
+z_t = \frac{\left| R^{\text{raw}}_t - \mu_W \right|}{\sigma_W}, \qquad \text{Flag}_{\text{z}}(t) = \mathbb{I}(z_t > 3.0 \ \land \ \sigma_W > 2.5)
+$$
+
+### Khôi phục giá trị sạch
+
+Nếu mẫu $t$ bị gắn cờ bất thường ($\text{IsAnomaly}_t = \text{TRUE}$), giá trị đầu ra được cách ly và khôi phục bằng giá trị hợp lệ gần nhất để giữ liên tục cho phép nội suy:
+
+$$
+R^{\text{clean}}_t =
+\begin{cases}
+R^{\text{clean}}_{t-1}, & \text{nếu } \text{IsAnomaly}_t = \text{TRUE} \\
+R^{\text{raw}}_t, & \text{ngược lại}
+\end{cases}
+$$
+
+---
+
+## Khoảng cách Haversine & Nội suy Không gian IDW
+
+Khoảng cách trắc địa $d(x_0, x_i)$ (tính bằng $\text{km}$) giữa tâm ô lưới $x_0 = (\phi_0, \lambda_0)$ và trạm đo $x_i = (\phi_i, \lambda_i)$ trên mặt cầu Trái Đất ($R_{\oplus} = 6371\text{ km}$):
+
+$$
+d(x_0, x_i) = 2 R_{\oplus} \arcsin\!\left(
+\sqrt{\sin^2\!\left(\frac{\phi_i - \phi_0}{2}\right) + \cos(\phi_0)\cos(\phi_i)\sin^2\!\left(\frac{\lambda_i - \lambda_0}{2}\right)}
+\right)
+$$
+
+Lượng mưa nội suy tại ô lưới $x_0$ sử dụng tập trạm đang hoạt động $\mathcal{S}_{\text{active}}$ với lũy thừa khoảng cách $p = 2$:
+
+$$
+w_i = \frac{1}{\big(d(x_0, x_i)\big)^p}, \qquad
+\text{InterpolatedRain}(x_0) = \frac{\sum_{i \in \mathcal{S}_{\text{active}}} w_i \, R^{\text{clean}}_i}{\sum_{i \in \mathcal{S}_{\text{active}}} w_i}
+$$
+
+---
+
+## Mô hình hóa Độ sâu Ngập lụt & Chỉ số WTII
+
+Mức độ ngập lụt ước tính tại từng ô lưới giao thông được xác định theo phương trình cân bằng địa hình — thoát nước:
+
+$$
+\text{FloodDepth} = \max\!\Big(0,\; \text{TerrainAlpha} \times \text{InterpolatedRain} - \text{DrainageCapacity}\Big)
+$$
+
+Chỉ số rủi ro ngập giao thông chuẩn hóa $\text{WTII} \in [0, 100]$ kết hợp độ sâu ngập và cường độ mưa:
+
+$$
+\text{WTII} = \min\!\left(100,\; 100 \times \left(0.55 \times \frac{\text{FloodDepth}}{60} + 0.45 \times \frac{\text{InterpolatedRain}}{90}\right)\right)
+$$
+
+Phân cấp ngưỡng cảnh báo:
+
+- **SAFE (Xanh):** $\text{FloodDepth} < 15\text{ mm}$
+- **WARNING (Vàng):** $15\text{ mm} \le \text{FloodDepth} < 40\text{ mm}$
+- **DANGER (Đỏ):** $\text{FloodDepth} \ge 40\text{ mm}$
+
+---
+
+# Thực thi & Kiểm chứng trên RStudio
+
+## Kiểm thử Pipeline Lọc nhiễu 4 Quy tắc trên `experiment_data.csv`
+
+```{r cleanse-experiment}
+exp_df <- read.csv("experiment_data.csv", stringsAsFactors = FALSE)
+exp_df$TrueAnomaly <- tolower(as.character(exp_df$TrueAnomaly)) == "true"
+
+# Chạy Pipeline 4 quy tắc cho từng trạm
+cleansed_list <- lapply(split(exp_df, exp_df$StationCode), function(sub_df) {
+  res <- cleanse_4_rules(sub_df$RawRainfall, timestamps = sub_df$Timestamp, dt_minutes = 5)
+  res$StationCode <- sub_df$StationCode
+  res$TrueRainfall <- sub_df$TrueRainfall
+  res$TrueAnomaly <- sub_df$TrueAnomaly
+  res
+})
+
+all_res <- do.call(rbind, cleansed_list)
+rownames(all_res) <- NULL
+
+# Bảng chi tiết trạm có nhiễu ST03
+st03_res <- all_res[all_res$StationCode == "ST03", ]
+knitr::kable(
+  st03_res[, c("Timestamp", "TrueRainfall", "RawRainfall", "CleanedRainfall", "IsAnomaly", "AnomalyType", "AnomalyReason")],
+  caption = "Kết quả lọc nhiễu 4 quy tắc tại trạm ST03 (Đường Nguyễn Khang - Cầu 361)"
+)
+```
+
+### Đánh giá định lượng (Precision, Recall, F1-Score, RMSE, MAE)
+
+```{r eval-metrics}
+metrics <- evaluate_cleansing_metrics(
+  true_rain = all_res$TrueRainfall,
+  raw_rain = all_res$RawRainfall,
+  cleaned_rain = all_res$CleanedRainfall,
+  true_anomaly = all_res$TrueAnomaly,
+  pred_anomaly = all_res$IsAnomaly
+)
+
+metrics_table <- data.frame(
+  Chi_So = c(
+    "True Positive (TP)", "False Positive (FP)", "False Negative (FN)", "True Negative (TN)",
+    "Precision", "Recall", "F1-Score",
+    "RMSE trước lọc (mm/h)", "RMSE sau lọc (mm/h)",
+    "MAE trước lọc (mm/h)", "MAE sau lọc (mm/h)"
+  ),
+  Gia_Tri = c(
+    metrics$TP, metrics$FP, metrics$FN, metrics$TN,
+    metrics$Precision, metrics$Recall, metrics$F1_Score,
+    metrics$RMSE_Before, metrics$RMSE_After,
+    metrics$MAE_Before, metrics$MAE_After
+  )
+)
+
+knitr::kable(metrics_table, caption = "Bảng đánh giá hiệu năng bộ lọc 4 quy tắc trên tập thực nghiệm")
+```
+
+### Biểu đồ đối chiếu tín hiệu trạm ST03 (xuất 300 DPI)
+
+```{r fig-st03, fig.width=8, fig.height=4.5}
+plot_st03_cleansing <- function() {
+  x <- seq_len(nrow(st03_res))
+  ylim_range <- range(c(st03_res$RawRainfall, st03_res$CleanedRainfall, st03_res$TrueRainfall))
+  plot(
+    x, st03_res$RawRainfall,
+    type = "b", pch = ifelse(st03_res$IsAnomaly, 17, 16), lty = 2, lwd = 2,
+    col = ifelse(st03_res$IsAnomaly, "#DC2626", "#FB7185"),
+    xaxt = "n", ylim = c(ylim_range[1] - 25, ylim_range[2] + 75),
+    xlab = "Thời điểm quan trắc (chu kỳ 5 phút)",
+    ylab = "Cường độ mưa (mm/h)",
+    main = "Đối chiếu lượng mưa Thô vs Sau lọc ClearGrid (Trạm ST03)"
+  )
+  grid(col = "#E2E8F0")
+  lines(x, st03_res$TrueRainfall, lty = 3, lwd = 2, col = "#10B981")
+  lines(x, st03_res$CleanedRainfall, type = "b", pch = 19, lwd = 2.5, col = "#0284C7")
+  axis(1, at = x, labels = st03_res$Timestamp, cex.axis = 0.85)
+  anom_idx <- which(st03_res$IsAnomaly)
+  if (length(anom_idx) > 0) {
+    points(anom_idx, st03_res$RawRainfall[anom_idx], pch = 17, cex = 1.5, col = "#DC2626")
+    text(
+      anom_idx, st03_res$RawRainfall[anom_idx],
+      labels = paste0(st03_res$AnomalyType[anom_idx], "\n(", st03_res$RawRainfall[anom_idx], ")"),
+      pos = 3, cex = 0.75, col = "#991B1B"
+    )
+  }
+  legend(
+    "topleft",
+    legend = c("Mưa thô (RawRainfall)", "Sau lọc ClearGrid (CleanedRainfall)", "Mưa nền thực (TrueRainfall)"),
+    col = c("#FB7185", "#0284C7", "#10B981"),
+    lty = c(2, 1, 3), lwd = c(2, 2.5, 2), bty = "n", cex = 0.85
+  )
+}
+
+plot_st03_cleansing()
+png("figures/fig1_cleansing_st03.png", width = 2400, height = 1350, res = 300)
+plot_st03_cleansing()
+dev.off()
+```
+
+---
+
+## Nội suy Không gian IDW & Mô hình Ngập 9 Ô lưới $3 \times 3$
+
+```{r idw-grid-setup}
+stations_df <- data.frame(
+  StationCode = c("ST01", "ST02", "ST03", "ST04", "ST05", "ST06"),
+  Latitude    = c(21.0281, 21.0355, 21.0215, 21.0238, 21.0298, 21.0412),
+  Longitude   = c(105.8034, 105.7938, 105.7985, 105.8085, 105.8112, 105.8050),
+  IsActive    = c(TRUE, TRUE, TRUE, TRUE, TRUE, FALSE),
+  CleanRain   = c(54.2, 48.0, 62.5, 51.8, 45.4, 0.0),
+  stringsAsFactors = FALSE
+)
+
+grids_df <- data.frame(
+  GridCode = paste0("G0", 1:9),
+  RoadSegmentName = c(
+    "Hoàng Quốc Việt - Phạm Văn Đồng",
+    "Nút giao Bưởi - Hoàng Quốc Việt",
+    "Đường Bưởi - Đội Cấn",
+    "Xuân Thủy - Dịch Vọng Hậu",
+    "Nút giao Cầu Giấy - ĐH GTVT",
+    "Kim Mã - Voi Phục",
+    "Yên Hòa - Trung Kính",
+    "Nguyễn Khang - Cầu Hòa Mục",
+    "Đường Láng - Nguyễn Chí Thanh"
+  ),
+  CenterLat = c(21.038, 21.038, 21.038, 21.030, 21.030, 21.030, 21.022, 21.022, 21.022),
+  CenterLon = c(105.794, 105.802, 105.810, 105.794, 105.802, 105.810, 105.794, 105.802, 105.810),
+  TerrainAlpha = c(1.1, 1.0, 1.1, 1.25, 1.4, 1.15, 1.3, 1.5, 1.2),
+  DrainageCapacity = rep(40.0, 9),
+  stringsAsFactors = FALSE
+)
+
+grid_noisy <- model_flood_grid(grids_df, stations_df, scenario = "NOISY")
+grid_heavy <- model_flood_grid(grids_df, stations_df, scenario = "HEAVY_RAIN")
+
+knitr::kable(
+  grid_noisy[, c("GridCode", "RoadSegmentName", "TerrainAlpha", "InterpolatedRain", "FloodDepthMm", "WtiScore", "AlertLevel")],
+  caption = "Kết quả nội suy IDW (p = 2) và cảnh báo ngập cho 9 ô lưới (Kịch bản NOISY sau lọc ST03)"
+)
+```
+
+```{r fig-grid-wtii, fig.width=8.5, fig.height=4.5}
+plot_wtii_comparison <- function() {
+  mat <- rbind(grid_noisy$FloodDepthMm, grid_heavy$FloodDepthMm)
+  colnames(mat) <- grid_noisy$GridCode
+  bp <- barplot(
+    mat, beside = TRUE,
+    col = c("#0EA5E9", "#EF4444"),
+    ylim = c(0, max(mat) + 20),
+    xlab = "Mã ô lưới giao thông (G01 - G09)",
+    ylab = "Độ sâu ngập ước tính (mm)",
+    main = "So sánh độ sâu ngập giữa kịch bản sau lọc (NOISY) và Mưa lớn 95 mm/h"
+  )
+  abline(h = 15, col = "#F59E0B", lty = 2, lwd = 1.8)
+  abline(h = 40, col = "#DC2626", lty = 2, lwd = 1.8)
+  legend(
+    "topleft",
+    legend = c("Sau lọc IDW (NOISY)", "Mưa lớn (95 mm/h)", "Ngưỡng Cảnh báo (15 mm)", "Ngưỡng Nguy hiểm (40 mm)"),
+    col = c("#0EA5E9", "#EF4444", "#F59E0B", "#DC2626"),
+    pch = c(15, 15, NA, NA), lty = c(NA, NA, 2, 2), lwd = c(NA, NA, 1.8, 1.8),
+    bty = "n", cex = 0.82
+  )
+}
+
+plot_wtii_comparison()
+png("figures/fig2_flood_depth_scenarios.png", width = 2550, height = 1350, res = 300)
+plot_wtii_comparison()
+dev.off()
+```
+
+### Ma trận Không gian $3 \times 3$ tại Cầu Giấy — ĐH GTVT (Kịch bản sau lọc IDW)
+
+```{r fig-heatmap-3x3, fig.width=7, fig.height=5}
+plot_3x3_matrix <- function() {
+  # Sắp xếp ma trận theo đúng tọa độ Bắc -> Nam (G01..G03 ở hàng trên)
+  z_mat <- matrix(grid_noisy$FloodDepthMm, nrow = 3, ncol = 3, byrow = TRUE)
+  # Đảo chiều hàng để image() vẽ Bắc ở trên cùng
+  z_plot <- t(z_mat[3:1, ])
+  palette_cols <- colorRampPalette(c("#10B981", "#F59E0B", "#EF4444"))(100)
+  image(
+    1:3, 1:3, z_plot,
+    col = palette_cols, axes = FALSE,
+    xlab = "Trục Tây -> Đông (Kinh độ 105.794 -> 105.810)",
+    ylab = "Trục Nam -> Bắc (Vĩ độ 21.022 -> 21.038)",
+    main = "Bản đồ nhiệt độ sâu ngập 3x3 (IDW p=2) - Khu vực ĐH GTVT"
+  )
+  box()
+  codes_mat <- matrix(grid_noisy$GridCode, nrow = 3, ncol = 3, byrow = TRUE)[3:1, ]
+  rain_mat  <- matrix(grid_noisy$InterpolatedRain, nrow = 3, ncol = 3, byrow = TRUE)[3:1, ]
+  depth_mat <- z_mat[3:1, ]
+  for (r in 1:3) {
+    for (c in 1:3) {
+      text(
+        c, r,
+        labels = sprintf("%s\nMưa: %.1f mm/h\nNgập: %.1f mm", codes_mat[r, c], rain_mat[r, c], depth_mat[r, c]),
+        cex = 0.85, font = 2, col = "#0F172A"
+      )
+    }
+  }
+}
+
+plot_3x3_matrix()
+png("figures/fig3_idw_3x3_heatmap.png", width = 2100, height = 1500, res = 300)
+plot_3x3_matrix()
+dev.off()
+```
+
+---
+
+# Kết luận Phần Nghiên cứu Thuật toán (Tiến)
+
+- **Lọc nhiễu 4 quy tắc** xử lý triệt để các mẫu vượt ngưỡng vật lý ($< 0$ hoặc $> 300\text{ mm/h}$), gai nhiễu đột ngột (`Spike`), kẹt cảm biến (`Flatline`) và ngoại lai thống kê (`ZScore`), giảm sai số $\text{RMSE}$ từ **`r metrics$RMSE_Before`** xuống **`r metrics$RMSE_After` mm/h** với **$\text{F1-Score} = `r metrics$F1_Score`$**.
+- **Nội suy không gian IDW ($p = 2$)** kết hợp phương trình $\text{FloodDepth}$ cho phép phản ánh chính xác các điểm trũng trọng yếu quanh nút giao **ĐH GTVT (`G05`)** và **Nguyễn Khang (`G08`)**, sẵn sàng bàn giao đầu ra `experiment_data.csv` và đồ thị 300 DPI cho An tổng hợp báo cáo NCKH.

@@ -20,19 +20,39 @@ public class StationsController : ControllerBase
     public async Task<IActionResult> GetStations()
     {
         var stations = await _context.Stations
+            .Include(s => s.WeatherLogs)
             .OrderBy(s => s.Id)
-            .Select(s => new
+            .ToListAsync();
+
+        var result = stations.Select(s =>
+        {
+            var latestLog = s.WeatherLogs
+                .OrderByDescending(w => w.Timestamp)
+                .FirstOrDefault();
+            var latestAnomaly = s.WeatherLogs
+                .Where(w => w.IsAnomaly)
+                .OrderByDescending(w => w.Timestamp)
+                .FirstOrDefault();
+
+            // Nếu trạm có bất thường trong phiên đo gần nhất, ưu tiên hiển thị mẫu dị thường để cảnh báo trực quan
+            var displayLog = latestAnomaly ?? latestLog;
+            var hasAnomaly = s.IsActive && s.WeatherLogs.Any(w => w.IsAnomaly);
+
+            return new
             {
                 s.Id,
                 s.StationCode,
                 s.Name,
                 s.Latitude,
                 s.Longitude,
-                s.IsActive
-            })
-            .ToListAsync();
+                s.IsActive,
+                lastRawRain = s.IsActive ? (displayLog?.RawRainfall ?? 0.0) : 0.0,
+                lastCleanRain = s.IsActive ? (displayLog?.CleanedRainfall ?? 0.0) : 0.0,
+                hasAnomaly
+            };
+        });
 
-        return Ok(stations);
+        return Ok(result);
     }
 
     // PUT: /api/stations/{id}/toggle
