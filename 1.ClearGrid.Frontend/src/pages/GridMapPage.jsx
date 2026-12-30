@@ -1,5 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { MapContainer, TileLayer, Rectangle, CircleMarker, Popup } from 'react-leaflet';
+import {
+    MapContainer,
+    TileLayer,
+    Rectangle,
+    CircleMarker,
+    Popup,
+    ImageOverlay,
+    Polyline
+} from 'react-leaflet';
 import {
     fetchGridAblation,
     fetchGridHistory,
@@ -7,6 +15,11 @@ import {
     fetchStations,
     runSimulationApi
 } from '../services/apiClient';
+import {
+    SURFACE_BOUNDS,
+    buildContinuousIdwOverlay,
+    evaluateRoadSegments
+} from '../utils/spatialVisuals';
 import {
     CloudRain,
     Zap,
@@ -27,7 +40,10 @@ import {
     ShieldOff,
     Route,
     Lock,
-    Loader2
+    Loader2,
+    Grid3X3,
+    Flame,
+    Waypoints
 } from 'lucide-react';
 
 const SCENARIO_META = [
@@ -35,7 +51,7 @@ const SCENARIO_META = [
         id: 'NORMAL',
         shortLabel: 'Mưa nhỏ',
         title: '1. Chạy mưa nhỏ bình thường (Không nhiễu)',
-        desc: 'Sinh mưa chuông nhỏ (~25 mm/h), toàn bộ các ô lưới thông thoáng.',
+        desc: 'Sinh mưa chuông nhỏ (~25 mm/h), toàn bộ khu vực thông thoáng.',
         icon: CloudRain,
         activeClass: 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/40',
         iconClass: 'text-emerald-400 bg-emerald-500/15'
@@ -58,6 +74,12 @@ const SCENARIO_META = [
         activeClass: 'border-rose-500/60 bg-rose-500/15 text-rose-200 ring-1 ring-rose-500/40',
         iconClass: 'text-rose-400 bg-rose-500/15'
     }
+];
+
+const VIEW_MODES = [
+    { id: 'GRID', label: 'Ô lưới', icon: Grid3X3 },
+    { id: 'HEATMAP', label: 'Mịn (ArcMap)', icon: Flame },
+    { id: 'ROAD', label: 'Tuyến đường', icon: Waypoints }
 ];
 
 const BASEMAPS = {
@@ -112,10 +134,11 @@ export default function GridMapPage({ user }) {
     const [dataSource, setDataSource] = useState('api');
 
     const [scenario, setScenario] = useState('NOISY');
+    const [viewMode, setViewMode] = useState('GRID'); // 'GRID' | 'HEATMAP' | 'ROAD'
     const [resolution, setResolution] = useState('3x3'); // '3x3' | '4x4'
     const [loadedKey, setLoadedKey] = useState('');
     const [basemap, setBasemap] = useState('DARK');
-    const [selectedGridCode, setSelectedGridCode] = useState('G05');
+    const [selectedCode, setSelectedCode] = useState('G05');
 
     // Ablation toggle: false = Đã lọc ClearGrid, true = Không lọc (Raw IDW)
     const [ablationRawMode, setAblationRawMode] = useState(false);
@@ -127,7 +150,7 @@ export default function GridMapPage({ user }) {
 
     // Timeline Replay state
     const [historyFrames, setHistoryFrames] = useState([]);
-    const [replayIndex, setReplayIndex] = useState(null); // null = Live
+    const [replayIndex, setReplayIndex] = useState(null);
     const [isPlaying, setIsPlaying] = useState(false);
 
     const requestKey = `${scenario}:${resolution}`;
@@ -157,7 +180,6 @@ export default function GridMapPage({ user }) {
         };
     }, [scenario, resolution, requestKey]);
 
-    // Tự động chạy Timeline Replay mỗi 1.1s khi bấm Play
     useEffect(() => {
         if (!isPlaying || historyFrames.length === 0) return;
         const timer = setInterval(() => {
@@ -205,11 +227,22 @@ export default function GridMapPage({ user }) {
         }
     };
 
+    const handleViewModeChange = (mode) => {
+        setViewMode(mode);
+        if (mode === 'ROAD') {
+            setSelectedCode('R13'); // Nguyễn Khang - Cầu Hòa Mục
+        } else {
+            setSelectedCode(resolution === '4x4' ? 'G07' : 'G05');
+        }
+    };
+
     const handleResolutionChange = (nextRes) => {
         setIsPlaying(false);
         setReplayIndex(null);
         setResolution(nextRes);
-        setSelectedGridCode(nextRes === '4x4' ? 'G07' : 'G05');
+        if (viewMode !== 'ROAD') {
+            setSelectedCode(nextRes === '4x4' ? 'G07' : 'G05');
+        }
     };
 
     const handleTogglePlay = () => {
@@ -236,8 +269,59 @@ export default function GridMapPage({ user }) {
 
     const displayedStations = currentReplayFrame?.stations || stations;
 
-    // Đếm số ô bị báo động giả khi tắt bộ lọc (so sánh Raw vs Clean)
+    // Tính các đoạn tuyến đường thực tế khi ở chế độ Tuyến đường (Polyline)
+    const roadSegments = useMemo(
+        () =>
+            evaluateRoadSegments({
+                stations: displayedStations,
+                scenario,
+                useRaw: ablationRawMode,
+                isReplay: Boolean(currentReplayFrame)
+            }),
+        [displayedStations, scenario, ablationRawMode, currentReplayFrame]
+    );
+
+    // Sinh lớp Raster mượt + đường đồng mức kiểu ArcMap khi ở chế độ Mịn (HEATMAP)
+    const smoothOverlayUrl = useMemo(() => {
+        if (viewMode !== 'HEATMAP') return '';
+        return buildContinuousIdwOverlay({
+            stations: displayedStations,
+            grids: displayedGrids,
+            scenario,
+            useRaw: ablationRawMode,
+            isReplay: Boolean(currentReplayFrame),
+            width: 160,
+            height: 160
+        });
+    }, [viewMode, displayedStations, displayedGrids, scenario, ablationRawMode, currentReplayFrame]);
+
+    // Tập phần tử đang hiển thị cho KPI, Inspector & Route Advice
+    const activeEntities = viewMode === 'ROAD' ? roadSegments : displayedGrids;
+
+    // Đếm số vùng/đoạn bị báo động giả khi tắt bộ lọc
     const falseAlarmDiff = useMemo(() => {
+        if (viewMode === 'ROAD') {
+            const cleanRoads = evaluateRoadSegments({
+                stations: displayedStations,
+                scenario,
+                useRaw: false,
+                isReplay: Boolean(currentReplayFrame)
+            });
+            const rawRoads = evaluateRoadSegments({
+                stations: displayedStations,
+                scenario,
+                useRaw: true,
+                isReplay: Boolean(currentReplayFrame)
+            });
+            let count = 0;
+            for (let i = 0; i < cleanRoads.length; i++) {
+                const r = rawRoads[i].alertLevel;
+                const c = cleanRoads[i].alertLevel;
+                if (r !== c && (r === 'DANGER' || r === 'WARNING')) count++;
+            }
+            return count;
+        }
+
         const cleanSource = currentReplayFrame ? currentReplayFrame.grids : grids;
         const rawSource = currentReplayFrame ? currentReplayFrame.rawGrids : rawGrids;
         if (!cleanSource?.length || !rawSource?.length) return 0;
@@ -251,36 +335,35 @@ export default function GridMapPage({ user }) {
             }
         }
         return count;
-    }, [currentReplayFrame, grids, rawGrids]);
+    }, [viewMode, displayedStations, scenario, currentReplayFrame, grids, rawGrids]);
 
     const stats = useMemo(() => {
-        if (displayedGrids.length === 0) {
-            return { safe: 0, warning: 0, danger: 0, maxGrid: null };
+        if (activeEntities.length === 0) {
+            return { safe: 0, warning: 0, danger: 0, maxItem: null };
         }
-        const safe = displayedGrids.filter((g) => g.alertLevel === 'SAFE').length;
-        const warning = displayedGrids.filter((g) => g.alertLevel === 'WARNING').length;
-        const danger = displayedGrids.filter((g) => g.alertLevel === 'DANGER').length;
-        const maxGrid = displayedGrids.reduce(
+        const safe = activeEntities.filter((g) => g.alertLevel === 'SAFE').length;
+        const warning = activeEntities.filter((g) => g.alertLevel === 'WARNING').length;
+        const danger = activeEntities.filter((g) => g.alertLevel === 'DANGER').length;
+        const maxItem = activeEntities.reduce(
             (best, curr) => (curr.wtiiScore > best.wtiiScore ? curr : best),
-            displayedGrids[0]
+            activeEntities[0]
         );
-        return { safe, warning, danger, maxGrid };
-    }, [displayedGrids]);
+        return { safe, warning, danger, maxItem };
+    }, [activeEntities]);
 
-    const selectedGrid = useMemo(
+    const selectedItem = useMemo(
         () =>
-            displayedGrids.find((g) => g.gridCode === selectedGridCode) ||
-            displayedGrids[0] ||
+            activeEntities.find((g) => g.gridCode === selectedCode) ||
+            activeEntities[0] ||
             null,
-        [displayedGrids, selectedGridCode]
+        [activeEntities, selectedCode]
     );
 
-    // Gợi ý lộ trình né ngập dựa trên các ô DANGER/WARNING & các ô SAFE lân cận
     const routeAdvice = useMemo(() => {
-        if (displayedGrids.length === 0) return null;
-        const dangerCells = displayedGrids.filter((g) => g.alertLevel === 'DANGER');
-        const warningCells = displayedGrids.filter((g) => g.alertLevel === 'WARNING');
-        const safeCells = displayedGrids.filter((g) => g.alertLevel === 'SAFE');
+        if (activeEntities.length === 0) return null;
+        const dangerCells = activeEntities.filter((g) => g.alertLevel === 'DANGER');
+        const warningCells = activeEntities.filter((g) => g.alertLevel === 'WARNING');
+        const safeCells = activeEntities.filter((g) => g.alertLevel === 'SAFE');
 
         if (dangerCells.length === 0 && warningCells.length === 0) {
             return {
@@ -305,23 +388,28 @@ export default function GridMapPage({ user }) {
                     ? `Đi vòng theo tuyến an toàn: ${safeList.join(' / ')}`
                     : 'Mưa lớn trên diện rộng toàn khu vực Cầu Giấy — hạn chế di chuyển qua vùng trũng và giảm tốc độ.'
         };
-    }, [displayedGrids]);
+    }, [activeEntities]);
 
     const activeScenarioMeta = SCENARIO_META.find((s) => s.id === scenario);
     const activeTile = BASEMAPS[basemap];
-    const selectedStyle = getAlertStyle(selectedGrid?.alertLevel);
-    const totalGridCount = displayedGrids.length || (resolution === '4x4' ? 16 : 9);
+    const selectedStyle = getAlertStyle(selectedItem?.alertLevel);
+    const unitLabel = viewMode === 'ROAD' ? 'đoạn' : 'ô';
+    const totalCount = activeEntities.length || (viewMode === 'ROAD' ? 18 : resolution === '4x4' ? 16 : 9);
 
     return (
         <div className="space-y-5">
-            {/* Top Grid Summary Strip */}
-            <section aria-label="Thống kê trạng thái ô lưới" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Top Summary Strip */}
+            <section aria-label="Thống kê trạng thái cảnh báo" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-slate-900/90 border border-slate-800/90 p-4 rounded-2xl shadow-panel flex items-center justify-between gap-3">
                     <div>
-                        <p className="text-xs text-slate-400">Ô lưới An toàn</p>
+                        <p className="text-xs text-slate-400">
+                            {viewMode === 'ROAD' ? 'Đoạn đường An toàn' : 'Ô lưới An toàn'}
+                        </p>
                         <p className="font-mono text-2xl font-bold text-emerald-400 mt-1 tabular-nums">
                             {stats.safe}{' '}
-                            <span className="text-xs font-sans font-normal text-slate-400">/ {totalGridCount} ô</span>
+                            <span className="text-xs font-sans font-normal text-slate-400">
+                                / {totalCount} {unitLabel}
+                            </span>
                         </p>
                     </div>
                     <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
@@ -331,10 +419,14 @@ export default function GridMapPage({ user }) {
 
                 <div className="bg-slate-900/90 border border-slate-800/90 p-4 rounded-2xl shadow-panel flex items-center justify-between gap-3">
                     <div>
-                        <p className="text-xs text-slate-400">Ô lưới Cảnh báo</p>
+                        <p className="text-xs text-slate-400">
+                            {viewMode === 'ROAD' ? 'Đoạn đường Cảnh báo' : 'Ô lưới Cảnh báo'}
+                        </p>
                         <p className="font-mono text-2xl font-bold text-amber-400 mt-1 tabular-nums">
                             {stats.warning}{' '}
-                            <span className="text-xs font-sans font-normal text-slate-400">/ {totalGridCount} ô</span>
+                            <span className="text-xs font-sans font-normal text-slate-400">
+                                / {totalCount} {unitLabel}
+                            </span>
                         </p>
                     </div>
                     <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
@@ -344,10 +436,14 @@ export default function GridMapPage({ user }) {
 
                 <div className="bg-slate-900/90 border border-slate-800/90 p-4 rounded-2xl shadow-panel flex items-center justify-between gap-3">
                     <div>
-                        <p className="text-xs text-slate-400">Ô lưới Nguy hiểm</p>
+                        <p className="text-xs text-slate-400">
+                            {viewMode === 'ROAD' ? 'Đoạn đường Nguy hiểm' : 'Ô lưới Nguy hiểm'}
+                        </p>
                         <p className="font-mono text-2xl font-bold text-rose-400 mt-1 tabular-nums">
                             {stats.danger}{' '}
-                            <span className="text-xs font-sans font-normal text-slate-400">/ {totalGridCount} ô</span>
+                            <span className="text-xs font-sans font-normal text-slate-400">
+                                / {totalCount} {unitLabel}
+                            </span>
                         </p>
                     </div>
                     <div className="p-2.5 rounded-xl bg-rose-500/10 text-rose-400 border border-rose-500/20">
@@ -359,12 +455,12 @@ export default function GridMapPage({ user }) {
                     <div className="min-w-0">
                         <p className="text-xs text-slate-400">Đỉnh rủi ro WTII</p>
                         <p className="font-mono text-2xl font-bold text-sky-400 mt-1 tabular-nums">
-                            {stats.maxGrid ? stats.maxGrid.wtiiScore : '--'}
+                            {stats.maxItem ? stats.maxItem.wtiiScore : '--'}
                             <span className="text-xs font-normal text-slate-400"> / 100</span>
                         </p>
                         <p className="text-[11px] text-slate-400 truncate">
-                            {stats.maxGrid
-                                ? `Tại ${stats.maxGrid.gridCode} (${stats.maxGrid.floodDepthMm} mm)`
+                            {stats.maxItem
+                                ? `Tại ${stats.maxItem.gridCode} (${stats.maxItem.floodDepthMm} mm)`
                                 : 'Đang tính toán IDW...'}
                         </p>
                     </div>
@@ -385,7 +481,7 @@ export default function GridMapPage({ user }) {
                         <span>
                             <strong>Đang tắt bộ lọc ClearGrid (Raw IDW):</strong> Dữ liệu thô từ cảm biến lỗi đi thẳng vào phép nội suy!
                             {falseAlarmDiff > 0
-                                ? ` Phát hiện ${falseAlarmDiff}/${totalGridCount} ô lưới bị BÁO ĐỘNG GIẢ sai thực tế.`
+                                ? ` Phát hiện ${falseAlarmDiff}/${totalCount} ${unitLabel} bị BÁO ĐỘNG GIẢ sai thực tế.`
                                 : ' Bật kịch bản "Nhiễu 15%" hoặc tua tới mốc có gai nhiễu (14:15 / 14:45) để thấy rõ sai lệch.'}
                         </span>
                     </div>
@@ -403,11 +499,16 @@ export default function GridMapPage({ user }) {
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
                 {/* Left Map + Timeline Replay Column */}
                 <div className="xl:col-span-8 space-y-4">
-                    <section className="bg-slate-900/90 border border-slate-800/90 rounded-2xl p-4 flex flex-col h-[540px] sm:h-[600px] shadow-panel">
-                        <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3">
+                    <section className="bg-slate-900/90 border border-slate-800/90 rounded-2xl p-4 flex flex-col h-[580px] sm:h-[630px] shadow-panel">
+                        {/* Toolbar Row 1: Title + Filter Mode + Basemap */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                             <div className="flex flex-wrap items-center gap-2 min-w-0">
                                 <h3 className="text-sm sm:text-base font-semibold text-white truncate">
-                                    Bản đồ Lưới {resolution} ({totalGridCount} Ô IDW) · ĐH GTVT
+                                    {viewMode === 'HEATMAP'
+                                        ? 'Mặt nội suy IDW liên tục & Đồng mức (Kiểu ArcMap)'
+                                        : viewMode === 'ROAD'
+                                            ? 'Cảnh báo Ngập theo Tuyến đường Cầu Giấy (Polyline)'
+                                            : `Bản đồ Lưới ${resolution} (${totalCount} Ô IDW) · ĐH GTVT`}
                                 </h3>
                                 <span
                                     className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
@@ -427,61 +528,6 @@ export default function GridMapPage({ user }) {
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2">
-                                {/* Công tắc So sánh Không lọc vs Đã lọc ClearGrid */}
-                                <div
-                                    className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-xl p-1"
-                                    role="group"
-                                    aria-label="Chế độ lọc dữ liệu"
-                                >
-                                    <button
-                                        type="button"
-                                        onClick={() => setAblationRawMode(false)}
-                                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                                            !ablationRawMode
-                                                ? 'bg-emerald-600 text-white'
-                                                : 'text-slate-400 hover:text-slate-200'
-                                        }`}
-                                    >
-                                        <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                                        Đã lọc ClearGrid
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setAblationRawMode(true)}
-                                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                                            ablationRawMode
-                                                ? 'bg-rose-600 text-white'
-                                                : 'text-slate-400 hover:text-slate-200'
-                                        }`}
-                                    >
-                                        <ShieldOff className="w-3.5 h-3.5" aria-hidden="true" />
-                                        Không lọc (Raw)
-                                    </button>
-                                </div>
-
-                                {/* Chuyển lưới 3x3 <-> 4x4 */}
-                                <div
-                                    className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-xl p-1"
-                                    role="group"
-                                    aria-label="Chọn mật độ lưới"
-                                >
-                                    {['3x3', '4x4'].map((res) => (
-                                        <button
-                                            key={res}
-                                            type="button"
-                                            onClick={() => handleResolutionChange(res)}
-                                            className={`px-2.5 py-1 rounded-lg text-xs font-mono font-semibold transition-colors ${
-                                                resolution === res
-                                                    ? 'bg-sky-600 text-white'
-                                                    : 'text-slate-400 hover:text-slate-200'
-                                            }`}
-                                        >
-                                            {res}
-                                        </button>
-                                    ))}
-                                </div>
-
-                                {/* Basemap Switcher */}
                                 <div
                                     className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-xl p-1"
                                     role="group"
@@ -506,6 +552,92 @@ export default function GridMapPage({ user }) {
                             </div>
                         </div>
 
+                        {/* Toolbar Row 2: View Modes (Ô lưới | Mịn ArcMap | Tuyến đường) + Grid Resolution + Ablation */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2.5 border-b border-slate-800/80">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <div
+                                    className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-xl p-1"
+                                    role="group"
+                                    aria-label="Chế độ hiển thị bản đồ"
+                                >
+                                    {VIEW_MODES.map((m) => {
+                                        const Icon = m.icon;
+                                        const active = viewMode === m.id;
+                                        return (
+                                            <button
+                                                key={m.id}
+                                                type="button"
+                                                onClick={() => handleViewModeChange(m.id)}
+                                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                                                    active
+                                                        ? 'bg-sky-600 text-white shadow-sm'
+                                                        : 'text-slate-400 hover:text-slate-200'
+                                                }`}
+                                            >
+                                                <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                                                {m.label}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                {viewMode !== 'ROAD' && (
+                                    <div
+                                        className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-xl p-1"
+                                        role="group"
+                                        aria-label="Chọn mật độ lưới"
+                                    >
+                                        {['3x3', '4x4'].map((res) => (
+                                            <button
+                                                key={res}
+                                                type="button"
+                                                onClick={() => handleResolutionChange(res)}
+                                                className={`px-2 py-1 rounded-lg text-xs font-mono font-semibold transition-colors ${
+                                                    resolution === res
+                                                        ? 'bg-indigo-600 text-white'
+                                                        : 'text-slate-400 hover:text-slate-200'
+                                                }`}
+                                            >
+                                                {res}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Công tắc So sánh Không lọc vs Đã lọc ClearGrid */}
+                            <div
+                                className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-xl p-1"
+                                role="group"
+                                aria-label="Chế độ lọc dữ liệu"
+                            >
+                                <button
+                                    type="button"
+                                    onClick={() => setAblationRawMode(false)}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                                        !ablationRawMode
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'text-slate-400 hover:text-slate-200'
+                                    }`}
+                                >
+                                    <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Đã lọc ClearGrid
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setAblationRawMode(true)}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                                        ablationRawMode
+                                            ? 'bg-rose-600 text-white'
+                                            : 'text-slate-400 hover:text-slate-200'
+                                    }`}
+                                >
+                                    <ShieldOff className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Không lọc (Raw)
+                                </button>
+                            </div>
+                        </div>
+
                         <div
                             className={`relative flex-1 rounded-xl overflow-hidden border border-slate-800 ${
                                 activeTile.darkFilter ? 'map-basemap-dark' : ''
@@ -514,62 +646,190 @@ export default function GridMapPage({ user }) {
                             <MapContainer center={[21.03, 105.802]} zoom={14} scrollWheelZoom={true}>
                                 <TileLayer attribution={activeTile.attribution} url={activeTile.url} />
 
-                                {displayedGrids.map((g) => {
-                                    const style = getAlertStyle(g.alertLevel);
-                                    const isSelected = g.gridCode === selectedGridCode;
-                                    return (
-                                        <Rectangle
-                                            key={`${resolution}-${g.gridCode}`}
-                                            bounds={g.bounds}
-                                            eventHandlers={{
-                                                click: () => setSelectedGridCode(g.gridCode)
-                                            }}
-                                            pathOptions={{
-                                                color: isSelected ? '#F8FAFC' : style.hex,
-                                                fillColor: style.hex,
-                                                weight: isSelected ? 3 : 1.75,
-                                                fillOpacity: isSelected ? 0.48 : 0.28
-                                            }}
-                                        >
-                                            <Popup>
-                                                <div className="text-xs space-y-1.5 min-w-[210px]">
-                                                    <div className="flex items-center justify-between gap-2">
-                                                        <span className="font-mono font-bold text-sky-300">
-                                                            {g.gridCode}
-                                                        </span>
-                                                        <span className="font-semibold text-slate-100">
-                                                            {style.label}
-                                                        </span>
-                                                    </div>
-                                                    <p className="font-semibold text-sm text-white">
-                                                        {g.roadSegmentName}
-                                                    </p>
-                                                    <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px] font-mono">
-                                                        <div className="bg-slate-800/80 rounded px-2 py-1">
-                                                            <span className="text-slate-400 block font-sans">Mưa IDW</span>
-                                                            <span className="text-sky-300 font-semibold">
-                                                                {g.interpolatedRain} mm/h
+                                {/* Chế độ 1: Ô lưới 3x3 / 4x4 */}
+                                {viewMode === 'GRID' &&
+                                    displayedGrids.map((g) => {
+                                        const style = getAlertStyle(g.alertLevel);
+                                        const isSelected = g.gridCode === selectedCode;
+                                        return (
+                                            <Rectangle
+                                                key={`${resolution}-${g.gridCode}`}
+                                                bounds={g.bounds}
+                                                eventHandlers={{
+                                                    click: () => setSelectedCode(g.gridCode)
+                                                }}
+                                                pathOptions={{
+                                                    color: isSelected ? '#F8FAFC' : style.hex,
+                                                    fillColor: style.hex,
+                                                    weight: isSelected ? 3 : 1.75,
+                                                    fillOpacity: isSelected ? 0.48 : 0.28
+                                                }}
+                                            >
+                                                <Popup>
+                                                    <div className="text-xs space-y-1.5 min-w-[210px]">
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <span className="font-mono font-bold text-sky-300">
+                                                                {g.gridCode}
+                                                            </span>
+                                                            <span className="font-semibold text-slate-100">
+                                                                {style.label}
                                                             </span>
                                                         </div>
-                                                        <div className="bg-slate-800/80 rounded px-2 py-1">
-                                                            <span className="text-slate-400 block font-sans">Độ ngập</span>
-                                                            <span className="text-amber-300 font-semibold">
-                                                                {g.floodDepthMm} mm
-                                                            </span>
+                                                        <p className="font-semibold text-sm text-white">
+                                                            {g.roadSegmentName}
+                                                        </p>
+                                                        <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px] font-mono">
+                                                            <div className="bg-slate-800/80 rounded px-2 py-1">
+                                                                <span className="text-slate-400 block font-sans">Mưa IDW</span>
+                                                                <span className="text-sky-300 font-semibold">
+                                                                    {g.interpolatedRain} mm/h
+                                                                </span>
+                                                            </div>
+                                                            <div className="bg-slate-800/80 rounded px-2 py-1">
+                                                                <span className="text-slate-400 block font-sans">Độ ngập</span>
+                                                                <span className="text-amber-300 font-semibold">
+                                                                    {g.floodDepthMm} mm
+                                                                </span>
+                                                            </div>
                                                         </div>
+                                                        <p className="text-[11px] text-slate-300">
+                                                            Chỉ số WTII: <b className="text-white">{g.wtiiScore} / 100</b>
+                                                        </p>
+                                                        <p className="text-[11px] font-medium text-rose-300 pt-0.5">
+                                                            {g.recommendation}
+                                                        </p>
                                                     </div>
-                                                    <p className="text-[11px] text-slate-300">
-                                                        Chỉ số WTII: <b className="text-white">{g.wtiiScore} / 100</b>
-                                                    </p>
-                                                    <p className="text-[11px] font-medium text-rose-300 pt-0.5">
-                                                        {g.recommendation}
-                                                    </p>
-                                                </div>
-                                            </Popup>
-                                        </Rectangle>
-                                    );
-                                })}
+                                                </Popup>
+                                            </Rectangle>
+                                        );
+                                    })}
 
+                                {/* Chế độ 2: Mặt nội suy IDW liên tục + đồng mức giống ArcMap */}
+                                {viewMode === 'HEATMAP' && smoothOverlayUrl && (
+                                    <>
+                                        <ImageOverlay
+                                            url={smoothOverlayUrl}
+                                            bounds={SURFACE_BOUNDS}
+                                            opacity={0.85}
+                                            zIndex={200}
+                                        />
+                                        {/* Khung tham chiếu mảnh và điểm bấm xem thông số nút giao */}
+                                        {displayedGrids.map((g) => {
+                                            const style = getAlertStyle(g.alertLevel);
+                                            const isSelected = g.gridCode === selectedCode;
+                                            return (
+                                                <Rectangle
+                                                    key={`ref-${resolution}-${g.gridCode}`}
+                                                    bounds={g.bounds}
+                                                    eventHandlers={{
+                                                        click: () => setSelectedCode(g.gridCode)
+                                                    }}
+                                                    pathOptions={{
+                                                        color: isSelected ? '#FFFFFF' : 'rgba(226, 232, 240, 0.25)',
+                                                        weight: isSelected ? 2 : 0.75,
+                                                        dashArray: isSelected ? undefined : '4 4',
+                                                        fillOpacity: 0.01
+                                                    }}
+                                                >
+                                                    <Popup>
+                                                        <div className="text-xs space-y-1.5 min-w-[210px]">
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span className="font-mono font-bold text-sky-300">
+                                                                    {g.gridCode}
+                                                                </span>
+                                                                <span className="font-semibold text-slate-100">
+                                                                    {style.label}
+                                                                </span>
+                                                            </div>
+                                                            <p className="font-semibold text-sm text-white">
+                                                                {g.roadSegmentName}
+                                                            </p>
+                                                            <p className="text-[11px] text-slate-300 font-mono">
+                                                                Mưa IDW: <b className="text-sky-300">{g.interpolatedRain} mm/h</b> · Ngập:{' '}
+                                                                <b className="text-amber-300">{g.floodDepthMm} mm</b>
+                                                            </p>
+                                                            <p className="text-[11px] font-medium text-rose-300">
+                                                                {g.recommendation}
+                                                            </p>
+                                                        </div>
+                                                    </Popup>
+                                                </Rectangle>
+                                            );
+                                        })}
+                                    </>
+                                )}
+
+                                {/* Chế độ 3: Tô màu trực tiếp từng đoạn đường Cầu Giấy (Polyline kiểu Google Maps) */}
+                                {viewMode === 'ROAD' &&
+                                    roadSegments.map((seg) => {
+                                        const style = getAlertStyle(seg.alertLevel);
+                                        const isSelected = seg.gridCode === selectedCode;
+                                        return (
+                                            <React.Fragment key={seg.gridCode}>
+                                                <Polyline
+                                                    positions={seg.coords}
+                                                    pathOptions={{
+                                                        color: isSelected ? '#FFFFFF' : '#020617',
+                                                        weight: isSelected ? 11 : 9,
+                                                        opacity: 0.85,
+                                                        lineCap: 'round',
+                                                        lineJoin: 'round'
+                                                    }}
+                                                />
+                                                <Polyline
+                                                    positions={seg.coords}
+                                                    eventHandlers={{
+                                                        click: () => setSelectedCode(seg.gridCode)
+                                                    }}
+                                                    pathOptions={{
+                                                        color: style.hex,
+                                                        weight: isSelected ? 6.5 : 5,
+                                                        opacity: 0.98,
+                                                        lineCap: 'round',
+                                                        lineJoin: 'round'
+                                                    }}
+                                                >
+                                                    <Popup>
+                                                        <div className="text-xs space-y-1.5 min-w-[220px]">
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span className="font-mono font-bold text-sky-300">
+                                                                    {seg.gridCode} · {seg.corridor}
+                                                                </span>
+                                                                <span className="font-semibold text-slate-100">
+                                                                    {style.label}
+                                                                </span>
+                                                            </div>
+                                                            <p className="font-semibold text-sm text-white">
+                                                                {seg.roadSegmentName}
+                                                            </p>
+                                                            <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px] font-mono">
+                                                                <div className="bg-slate-800/80 rounded px-2 py-1">
+                                                                    <span className="text-slate-400 block font-sans">Mưa IDW đoạn</span>
+                                                                    <span className="text-sky-300 font-semibold">
+                                                                        {seg.interpolatedRain} mm/h
+                                                                    </span>
+                                                                </div>
+                                                                <div className="bg-slate-800/80 rounded px-2 py-1">
+                                                                    <span className="text-slate-400 block font-sans">Độ ngập</span>
+                                                                    <span className="text-amber-300 font-semibold">
+                                                                        {seg.floodDepthMm} mm
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                            <p className="text-[11px] text-slate-300">
+                                                                WTII: <b className="text-white">{seg.wtiiScore} / 100</b> · α = ×{seg.terrainAlpha}
+                                                            </p>
+                                                            <p className="text-[11px] font-medium text-rose-300">
+                                                                {seg.recommendation}
+                                                            </p>
+                                                        </div>
+                                                    </Popup>
+                                                </Polyline>
+                                            </React.Fragment>
+                                        );
+                                    })}
+
+                                {/* 6 Trạm quan trắc */}
                                 {displayedStations.map((st) => (
                                     <CircleMarker
                                         key={st.id}
@@ -615,20 +875,38 @@ export default function GridMapPage({ user }) {
                                 ))}
                             </MapContainer>
 
-                            {/* Floating Translucent Legend */}
-                            <div className="pointer-events-none absolute bottom-3 left-3 z-[400] bg-slate-950/85 backdrop-blur-md border border-slate-800/90 rounded-xl px-3 py-2 text-[11px] text-slate-200 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 shadow-lg">
-                                <span className="inline-flex items-center gap-1.5">
-                                    <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" aria-hidden="true" />
-                                    An toàn (&lt;15mm)
-                                </span>
-                                <span className="inline-flex items-center gap-1.5">
-                                    <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" aria-hidden="true" />
-                                    Cảnh báo (15–39mm)
-                                </span>
-                                <span className="inline-flex items-center gap-1.5">
-                                    <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" aria-hidden="true" />
-                                    Nguy hiểm (≥40mm)
-                                </span>
+                            {/* Floating Legend (Thang màu liên tục cho ArcMap mode hoặc nhãn chuẩn) */}
+                            <div className="pointer-events-none absolute bottom-3 left-3 z-[400] bg-slate-950/88 backdrop-blur-md border border-slate-800/90 rounded-xl px-3 py-2 text-[11px] text-slate-200 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 shadow-lg">
+                                {viewMode === 'HEATMAP' ? (
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-slate-300 font-medium">Độ ngập:</span>
+                                        <span className="font-mono text-[10px] text-emerald-300">0mm</span>
+                                        <div
+                                            className="w-28 h-2.5 rounded-full border border-slate-700"
+                                            style={{
+                                                background:
+                                                    'linear-gradient(90deg, #10B981 0%, #A3E635 28%, #F59E0B 55%, #EF4444 82%, #B91C1C 100%)'
+                                            }}
+                                        />
+                                        <span className="font-mono text-[10px] text-rose-300">≥40mm</span>
+                                        <span className="text-slate-400">· Đường viền đồng mức 15/40mm</span>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" aria-hidden="true" />
+                                            An toàn (&lt;15mm)
+                                        </span>
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" aria-hidden="true" />
+                                            Cảnh báo (15–39mm)
+                                        </span>
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" aria-hidden="true" />
+                                            Nguy hiểm (≥40mm)
+                                        </span>
+                                    </>
+                                )}
                                 <span className="inline-flex items-center gap-1.5">
                                     <span className="w-2.5 h-2.5 rounded-full bg-sky-500 ring-1 ring-white/70" aria-hidden="true" />
                                     Trạm sạch
@@ -652,7 +930,7 @@ export default function GridMapPage({ user }) {
                                     Tua diễn biến ngập theo thời gian (Timeline Replay · 14:00 → 14:55)
                                 </h4>
                                 <p className="text-[11px] text-slate-400">
-                                    Quan sát cơn mưa lan truyền và sự khác biệt giữa bật/tắt bộ lọc ClearGrid qua từng mốc 5 phút.
+                                    Quan sát cơn mưa lan truyền đồng thời trên cả 3 chế độ: Ô lưới, Mặt mịn ArcMap &amp; Tuyến đường.
                                 </p>
                             </div>
 
@@ -853,22 +1131,22 @@ export default function GridMapPage({ user }) {
                         </section>
                     )}
 
-                    {/* Selected Grid Telemetry Inspector + Spatial Matrix */}
+                    {/* Selected Telemetry Inspector + Spatial Matrix / Road List */}
                     <section className="bg-slate-900/90 border border-slate-800/90 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-panel">
-                        {selectedGrid ? (
+                        {selectedItem ? (
                             <>
                                 <div className="flex items-start justify-between gap-2">
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-2">
                                             <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                                                {selectedGrid.gridCode}
+                                                {selectedItem.gridCode}
                                             </span>
                                             <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${selectedStyle.badge}`}>
                                                 {selectedStyle.label}
                                             </span>
                                         </div>
                                         <h4 className="text-sm font-semibold text-white mt-1.5 truncate">
-                                            {selectedGrid.roadSegmentName}
+                                            {selectedItem.roadSegmentName}
                                         </h4>
                                     </div>
                                     <Navigation className="w-4 h-4 text-slate-500 shrink-0 mt-1" aria-hidden="true" />
@@ -881,21 +1159,21 @@ export default function GridMapPage({ user }) {
                                             Mưa IDW
                                         </p>
                                         <p className="font-mono text-sm font-bold text-white mt-0.5 tabular-nums">
-                                            {selectedGrid.interpolatedRain}
+                                            {selectedItem.interpolatedRain}
                                             <span className="text-[10px] font-normal text-slate-400 ml-0.5">mm/h</span>
                                         </p>
                                     </div>
                                     <div className="p-2.5 rounded-xl bg-slate-950/75 border border-slate-800/80">
                                         <p className="text-[10px] text-slate-400">Độ ngập</p>
                                         <p className="font-mono text-sm font-bold text-amber-300 mt-0.5 tabular-nums">
-                                            {selectedGrid.floodDepthMm}
+                                            {selectedItem.floodDepthMm}
                                             <span className="text-[10px] font-normal text-slate-400 ml-0.5">mm</span>
                                         </p>
                                     </div>
                                     <div className="p-2.5 rounded-xl bg-slate-950/75 border border-slate-800/80">
                                         <p className="text-[10px] text-slate-400">Địa hình α</p>
                                         <p className="font-mono text-sm font-bold text-slate-200 mt-0.5 tabular-nums">
-                                            ×{selectedGrid.terrainAlpha}
+                                            ×{selectedItem.terrainAlpha}
                                         </p>
                                     </div>
                                 </div>
@@ -904,68 +1182,104 @@ export default function GridMapPage({ user }) {
                                     <div className="flex items-center justify-between text-xs mb-1">
                                         <span className="text-slate-400">Chỉ số rủi ro WTII</span>
                                         <span className="font-mono font-bold text-white tabular-nums">
-                                            {selectedGrid.wtiiScore} / 100
+                                            {selectedItem.wtiiScore} / 100
                                         </span>
                                     </div>
                                     <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
                                         <div
                                             className={`h-full rounded-full transition-all duration-300 ${selectedStyle.bar}`}
-                                            style={{ width: `${Math.min(100, selectedGrid.wtiiScore)}%` }}
+                                            style={{ width: `${Math.min(100, selectedItem.wtiiScore)}%` }}
                                         />
                                     </div>
                                 </div>
 
                                 <p className="text-xs text-slate-300 bg-slate-950/75 border border-slate-800/80 rounded-xl px-3 py-2">
-                                    {selectedGrid.recommendation}
+                                    {selectedItem.recommendation}
                                 </p>
                             </>
                         ) : (
                             <p className="text-xs text-slate-400 py-6 text-center">
-                                Đang tải dữ liệu ô lưới IDW...
+                                Đang tải dữ liệu không gian IDW...
                             </p>
                         )}
 
-                        {/* Mini Spatial Selector Matrix (3x3 or 4x4) */}
-                        <div className="pt-1">
-                            <div className="flex items-center justify-between mb-2">
-                                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                                    Ma trận không gian {resolution} (Chọn ô soi)
-                                </span>
-                                <span className="text-[11px] text-slate-500">
-                                    G01 → G{String(totalGridCount).padStart(2, '0')}
-                                </span>
-                            </div>
-                            <div
-                                className={`grid gap-1.5 ${
-                                    resolution === '4x4' ? 'grid-cols-4' : 'grid-cols-3'
-                                }`}
-                            >
-                                {displayedGrids.map((g) => {
-                                    const st = getAlertStyle(g.alertLevel);
-                                    const active = g.gridCode === selectedGridCode;
-                                    return (
-                                        <button
-                                            key={g.gridCode}
-                                            type="button"
-                                            onClick={() => setSelectedGridCode(g.gridCode)}
-                                            className={`p-2 rounded-lg border text-left transition-all ${st.cell} ${
-                                                active ? 'ring-2 ring-white/80 scale-[1.02]' : ''
-                                            }`}
-                                        >
-                                            <div className="flex items-center justify-between gap-1">
-                                                <span className="font-mono text-[11px] font-bold">{g.gridCode}</span>
-                                                <span className="font-mono text-[10px] tabular-nums">
-                                                    {g.floodDepthMm}mm
+                        {viewMode === 'ROAD' ? (
+                            <div className="pt-1">
+                                <div className="flex items-center justify-between mb-2">
+                                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                        18 Đoạn đường Cầu Giấy (Chọn để soi)
+                                    </span>
+                                    <span className="text-[11px] text-slate-500">R01 → R18</span>
+                                </div>
+                                <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                                    {roadSegments.map((seg) => {
+                                        const st = getAlertStyle(seg.alertLevel);
+                                        const active = seg.gridCode === selectedCode;
+                                        return (
+                                            <button
+                                                key={seg.gridCode}
+                                                type="button"
+                                                onClick={() => setSelectedCode(seg.gridCode)}
+                                                className={`w-full px-2.5 py-2 rounded-lg border text-left transition-all flex items-center justify-between gap-2 ${st.cell} ${
+                                                    active ? 'ring-2 ring-white/80' : ''
+                                                }`}
+                                            >
+                                                <div className="min-w-0 flex-1">
+                                                    <span className="font-mono text-[11px] font-bold mr-1.5">
+                                                        {seg.gridCode}
+                                                    </span>
+                                                    <span className="text-[11px] truncate">{seg.roadSegmentName}</span>
+                                                </div>
+                                                <span className="font-mono text-[11px] font-semibold tabular-nums shrink-0">
+                                                    {seg.floodDepthMm}mm
                                                 </span>
-                                            </div>
-                                            <p className="text-[10px] opacity-85 truncate mt-0.5">
-                                                {g.roadSegmentName}
-                                            </p>
-                                        </button>
-                                    );
-                                })}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
                             </div>
-                        </div>
+                        ) : (
+                            <div className="pt-1">
+                                <div className="flex items-center justify-between mb-2">
+                                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                        Ma trận không gian {resolution} (Chọn ô soi)
+                                    </span>
+                                    <span className="text-[11px] text-slate-500">
+                                        G01 → G{String(totalCount).padStart(2, '0')}
+                                    </span>
+                                </div>
+                                <div
+                                    className={`grid gap-1.5 ${
+                                        resolution === '4x4' ? 'grid-cols-4' : 'grid-cols-3'
+                                    }`}
+                                >
+                                    {displayedGrids.map((g) => {
+                                        const st = getAlertStyle(g.alertLevel);
+                                        const active = g.gridCode === selectedCode;
+                                        return (
+                                            <button
+                                                key={g.gridCode}
+                                                type="button"
+                                                onClick={() => setSelectedCode(g.gridCode)}
+                                                className={`p-2 rounded-lg border text-left transition-all ${st.cell} ${
+                                                    active ? 'ring-2 ring-white/80 scale-[1.02]' : ''
+                                                }`}
+                                            >
+                                                <div className="flex items-center justify-between gap-1">
+                                                    <span className="font-mono text-[11px] font-bold">{g.gridCode}</span>
+                                                    <span className="font-mono text-[10px] tabular-nums">
+                                                        {g.floodDepthMm}mm
+                                                    </span>
+                                                </div>
+                                                <p className="text-[10px] opacity-85 truncate mt-0.5">
+                                                    {g.roadSegmentName}
+                                                </p>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
                     </section>
                 </aside>
             </div>

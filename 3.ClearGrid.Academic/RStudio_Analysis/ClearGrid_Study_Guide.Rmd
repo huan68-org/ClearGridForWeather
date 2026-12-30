@@ -1,0 +1,372 @@
+---
+title: "Tài liệu Học & Làm chủ Toàn diện Dự án ClearGrid UTC"
+subtitle: "Kiến trúc Hệ thống · Toán học Thuật toán · Chức năng · Giải phẫu Đầy đủ Mã nguồn"
+author: "Nhóm NCKH Khoa CNTT K65 — ĐH Giao thông Vận tải (UTC)"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    number_sections: true
+    theme: cosmo
+    highlight: tango
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center"
+)
+```
+
+> **Mục đích tài liệu:** Tổng hợp toàn bộ kiến thức từ ngày đầu khởi tạo đến phiên bản hiện tại của **ClearGrid UTC**, giúp bạn nắm chắc **bài toán khoa học**, **công thức toán học**, **toàn bộ 12 chức năng & cách sử dụng**, và **logic từng file** ở cả 3 phân hệ (`1.ClearGrid.Frontend`, `2.ClearGrid.Backend`, `3.ClearGrid.Academic`).
+
+------------------------------------------------------------------------
+
+# Bài toán Khoa học & Kiến trúc Tổng thể
+
+## Dự án giải quyết bài toán gì?
+
+Tại khu vực **Quận Cầu Giấy — Trường Đại học Giao thông Vận tải (UTC)**, mưa lớn cục bộ thường gây ngập úng nhanh tại các nút trũng như Cổng ĐH GTVT, đường Nguyễn Khang, Xuân Thủy, Đường Láng. Nếu hệ thống cảnh báo lấy trực tiếp số đo thô từ cảm biến IoT để cảnh báo, sẽ phát sinh **2 vấn đề nghiêm trọng**:
+
+1.  **Nhiễu phần cứng cảm biến:** Cảm biến mưa ngoài trời dễ phát sinh gai nhiễu nhảy vọt (`185`, `215`, `345 mm/h`), giá trị âm (`-15 mm/h`) hoặc bị treo đứng im (`Flatline`). Nếu không lọc mà đưa thẳng vào tính toán, cả khu vực sẽ bị **báo động đỏ giả**.
+2.  **Điểm đo rời rạc không phủ hết các tuyến đường:** Mạng quan trắc chỉ có **6 trạm** (`ST01`–`ST06`), nhưng người dân và cán bộ điều tiết giao thông cần biết độ ngập tại **9 ô lưới** $3 \times 3$ (hoặc **16 ô** $4 \times 4$) tương ứng với từng nút giao cụ thể.
+
+**Giải pháp ClearGrid UTC:** Thiết kế một chu trình xử lý khép kín: **Lọc nhiễu 4 quy tắc** $\rightarrow$ **Nội suy không gian IDW** $\rightarrow$ **Mô hình hóa độ ngập theo địa hình** $\rightarrow$ **Hiển thị trực quan trên Web & Kiểm chứng định lượng trên RStudio**.
+
+## Sơ đồ Kiến trúc & Luồng Dữ liệu End-to-End
+
+```{r arch-diagram, fig.width=9.5, fig.height=3.6}
+par(mar = c(0.5, 0.5, 1.5, 0.5))
+plot(NA, xlim = c(0, 100), ylim = c(0, 42), axes = FALSE, xlab = "", ylab = "",
+     main = "Kiến trúc 4 Tầng & Luồng Dữ liệu ClearGrid UTC")
+
+draw_box <- function(x1, y1, x2, y2, bg, border, title, line1, line2) {
+  rect(x1, y1, x2, y2, col = bg, border = border, lwd = 2)
+  cx <- (x1 + x2) / 2
+  text(cx, y2 - 5, title, font = 2, cex = 0.85, col = "#0F172A")
+  text(cx, (y1 + y2) / 2 - 1, line1, cex = 0.72, col = "#1E293B")
+  text(cx, y1 + 4.5, line2, cex = 0.70, col = "#334155")
+}
+
+draw_box(2,  10, 23, 34, "#E0F2FE", "#0284C7", "1. Frontend (Huân)", "React + Vite + Tailwind", "Leaflet + Chart.js + JWT")
+draw_box(28, 10, 50, 34, "#DCFCE7", "#16A34A", "2. Web API (Đăng & Tiến)", "ClearGrid.API (.NET 8)", "5 Controllers + Auth JWT")
+draw_box(55, 10, 76, 34, "#FEF3C7", "#D97706", "3. Core & DB (Đăng & Tiến)", "4 Services + EF Core 8", "SQL Server (5 Bảng)")
+draw_box(81, 10, 98, 34, "#FCE7F3", "#DB2777", "4. RStudio (Tiến & An)", "cleargrid_algorithms.R", ".Rmd + CSV + 300 DPI")
+
+arrows(23.5, 23, 27.5, 23, lwd = 2, length = 0.08, code = 3, col = "#0284C7")
+arrows(50.5, 22, 54.5, 22, lwd = 2, length = 0.08, code = 3, col = "#16A34A")
+arrows(76.5, 22, 80.5, 22, lwd = 2, length = 0.08, code = 1, col = "#D97706")
+
+text(25.5, 27, "JSON/REST", cex = 0.65, col = "#475569")
+text(52.5, 26, "DI / SQL", cex = 0.65, col = "#475569")
+text(78.5, 26, ".CSV", cex = 0.65, col = "#475569")
+```
+
+------------------------------------------------------------------------
+
+# Toàn bộ Bài toán Thuật toán & Mô hình Toán học
+
+Phần lõi toán học được cài đặt đồng bộ bằng **C#** (`DataCleansingService.cs`, `SpatialGridService.cs`) và **R** (`cleargrid_algorithms.R`).
+
+## Pipeline Lọc nhiễu Cảm biến 4 Quy tắc
+
+Với mỗi mẫu mưa thô $R^{\text{raw}}_t$ tại mốc thời gian $t$ (chu kỳ $\Delta t = 5\text{ phút}$), hệ thống kiểm tra tuần tự 4 quy tắc:
+
+### Quy tắc 1: Kiểm tra ngưỡng vật lý (`OutOfRange`)
+
+Miền đo hợp lệ của cảm biến mưa đô thị là $[0, 300]\text{ mm/h}$:
+
+$$
+\text{Flag}_{\text{range}}(t) =
+\begin{cases}
+1, & \text{nếu } R^{\text{raw}}_t < 0 \text{ hoặc } R^{\text{raw}}_t > 300 \\
+0, & \text{ngược lại}
+\end{cases}
+$$
+
+### Quy tắc 2: Kiểm tra bước nhảy đột ngột theo đạo hàm bậc 1 (`Spike`)
+
+Tốc độ thay đổi cường độ mưa giữa hai mốc liên tiếp không vượt quá ngưỡng $\theta_{\text{deriv}} = 25\text{ mm/h/phút}$:
+
+$$
+\left| \frac{R^{\text{raw}}_t - R^{\text{clean}}_{t-1}}{\Delta t} \right| > 25 \iff \left| R^{\text{raw}}_t - R^{\text{clean}}_{t-1} \right| > 125\text{ mm/h} \quad (\text{khi } \Delta t = 5)
+$$
+
+### Quy tắc 3: Phát hiện kẹt cảm biến (`Flatline`)
+
+Nếu $R^{\text{raw}}_t > 0.5\text{ mm/h}$ và lặp trùng giá trị hoàn toàn trong $k \ge 4$ chu kỳ liên tiếp ($\ge 20\text{ phút}$), cảm biến được xác định bị treo (`Flatline`). *(Lưu ý: giá trị* $0.0\text{ mm/h}$ liên tiếp khi trời tạnh mưa là hợp lệ, không bị bắt nhầm).
+
+### Quy tắc 4: Ngoại lai thống kê Z-Score trượt (`ZScore`)
+
+Trên cửa sổ trượt gồm $W = 5$ giá trị sạch gần nhất $\mathcal{W}_t$ có trung bình $\mu_5$ và độ lệch chuẩn $\sigma_5$:
+
+$$
+z_t = \frac{\left| R^{\text{raw}}_t - \mu_5 \right|}{\sigma_5}, \qquad \text{Flag}_{\text{z}}(t) = \mathbb{I}(z_t > 3.0 \ \land \ \sigma_5 > 2.5)
+$$
+
+### Khôi phục giá trị sạch
+
+Nếu mẫu $t$ bị gắn cờ bất thường (`IsAnomaly = TRUE`), giá trị rác bị cách ly và thay bằng giá trị sạch gần nhất trước đó để giữ đường đồ thị liên tục và không làm sai lệch phép nội suy IDW:
+
+$$
+R^{\text{clean}}_t =
+\begin{cases}
+R^{\text{clean}}_{t-1}, & \text{nếu } \text{IsAnomaly}_t = \text{TRUE} \\
+R^{\text{raw}}_t, & \text{ngược lại}
+\end{cases}
+$$
+
+------------------------------------------------------------------------
+
+## Khoảng cách Haversine & Nội suy Không gian IDW
+
+Khoảng cách trắc địa $d(x_0, x_i)$ ($\text{km}$) giữa tâm ô lưới $x_0 = (\phi_0, \lambda_0)$ và trạm đo $x_i = (\phi_i, \lambda_i)$ trên mặt cầu Trái Đất ($R_{\oplus} = 6371\text{ km}$):
+
+$$
+d(x_0, x_i) = 2 R_{\oplus} \arcsin\!\left(
+\sqrt{\sin^2\!\left(\frac{\phi_i - \phi_0}{2}\right) + \cos(\phi_0)\cos(\phi_i)\sin^2\!\left(\frac{\lambda_i - \lambda_0}{2}\right)}
+\right)
+$$
+
+Nội suy nghịch đảo trọng số khoảng cách (**IDW — Inverse Distance Weighting**) từ các trạm đang hoạt động (`IsActive = TRUE`) với lũy thừa $p = 2$:
+
+$$
+w_i = \frac{1}{\big(d(x_0, x_i)\big)^2}, \qquad
+\text{InterpolatedRain}(x_0) = \frac{\sum_{i} w_i \, R^{\text{clean}}_i}{\sum_{i} w_i}
+$$
+
+------------------------------------------------------------------------
+
+## Mô hình Độ sâu Ngập, Chỉ số WTII & Phân cấp Cảnh báo
+
+Độ sâu ngập lụt ước tính ($\text{mm}$) tại từng nút giao thông:
+
+$$
+\text{FloodDepth} = \max\!\Big(0,\; \text{TerrainAlpha} \times \text{InterpolatedRain} - \text{DrainageCapacity}\Big)
+$$
+
+Trong đó $\text{DrainageCapacity} = 40.0\text{ mm/h}$, còn $\text{TerrainAlpha} \in [1.0, 1.5]$ phản ánh độ trũng địa hình (ví dụ `G05` ĐH GTVT có $\alpha = 1.4$; `G08` Nguyễn Khang - Cầu Hòa Mục có $\alpha = 1.5$).
+
+Chỉ số rủi ro giao thông ngập lụt chuẩn hóa $\text{WTII} \in [0, 100]$:
+
+$$
+\text{WTII} = \min\!\left(100,\; 100 \times \left(0.55 \times \frac{\text{FloodDepth}}{60} + 0.45 \times \frac{\text{InterpolatedRain}}{90}\right)\right)
+$$
+
+Phân cấp 3 mức cảnh báo:
+
+- **SAFE (Xanh):** $\text{FloodDepth} < 15\text{ mm}$ $\rightarrow$ Lưu thông bình thường.
+- **WARNING (Vàng):** $15 \le \text{FloodDepth} < 40\text{ mm}$ $\rightarrow$ Đường trơn trượt, hạn chế xe gầm thấp & giảm tốc độ.
+- **DANGER (Đỏ):** $\text{FloodDepth} \ge 40\text{ mm}$ $\rightarrow$ Ngập cục bộ sâu, khuyến nghị phân luồng tránh nút giao.
+
+------------------------------------------------------------------------
+
+# Bảng Thống kê Chức năng & Hướng dẫn Sử dụng
+
+```{r features-table}
+features <- data.frame(
+  STT = 1:12,
+  Chuc_Nang = c(
+    "Đăng nhập / Đăng ký & Phân quyền RBAC",
+    "Giám sát & Bật/Tắt Trạm đo",
+    "Thêm Trạm mới + Bản đồ chọn tọa độ",
+    "Auto-Refresh (5 giây/lần)",
+    "Biểu đồ Lọc nhiễu & Nhật ký Cách ly",
+    "Xuất CSV thực nghiệm cho RStudio",
+    "Bản đồ Ngập & Simulator Mưa Gauss",
+    "So sánh Đã lọc vs Không lọc (Raw IDW)",
+    "Thanh tua Thời gian (Timeline Replay)",
+    "Chuyển lưới 3x3 <-> 4x4 & Gợi ý Lộ trình",
+    "Cổng nhận Dữ liệu Cảm biến thật (Ingest)",
+    "Knit Báo cáo Toán học & Đồ thị 300 DPI"
+  ),
+  Quyen = c(
+    "Admin & Viewer", "Xem: Cả 2 | Bật/Tắt: Admin", "Admin", "Admin & Viewer",
+    "Admin & Viewer", "Admin & Viewer", "Xem: Cả 2 | Chạy: Admin", "Admin & Viewer",
+    "Admin & Viewer", "Admin & Viewer", "Hardware / Script", "Tiến / An (RStudio)"
+  ),
+  Huong_Dan = c(
+    "Vào '/': chọn admin_utc/123 (Admin) hoặc viewer01/123 (Viewer). Gọi POST /api/auth/login, lưu JWT vào localStorage & gắn Bearer Header.",
+    "Vào /stations: xem 4 KPI, tìm/lọc trạm, bấm Tắt trạm/Bật trạm (PUT /api/stations/{id}/toggle) để ghi trực tiếp xuống SQL Server.",
+    "Tại /stations: bấm '+ Thêm trạm mới', nhập mã/tên hoặc click trực tiếp lên bản đồ mini lấy Lat/Lon rồi lưu (POST /api/stations).",
+    "Tại /stations: bật nút 'Auto-Refresh (5s)' để xem đếm ngược 5s..1s và tự động gọi lại GET /api/stations.",
+    "Vào /cleansing: chọn trạm (ST01-ST06), bật/tắt 3 chuỗi (Raw, Clean, Nhiệt độ °C), lọc nhật ký theo Spike / OutOfRange.",
+    "Tại /cleansing: bấm 'Xuất experiment_data.csv (RStudio)' để tải file CSV từ GET /api/weather/export-csv.",
+    "Vào /grid-map: bấm NORMAL / NOISY / HEAVY_RAIN để gọi POST /api/simulation/run sinh mưa Gauss, lọc nhiễu & lưu WeatherLogs + GridTrafficLogs.",
+    "Trên header bản đồ /grid-map: bấm 'Không lọc (Raw)' để thấy số ô bị báo động đỏ giả khi tắt bộ lọc ClearGrid.",
+    "Dưới bản đồ /grid-map: bấm 'Phát Replay' hoặc kéo thanh trượt 14:00 -> 14:55 xem mưa và vùng ngập lan dần theo từng mốc 5 phút.",
+    "Bấm 3x3 hoặc 4x4 để đổi mật độ 9 <-> 16 ô; xem hộp 'Gợi ý Lộ trình né ngập' chỉ rõ ô cần né và tuyến an toàn đi vòng.",
+    "Gửi POST /api/weather/ingest { stationCode, rawRainfall } -> Backend ghép 10 mẫu gần nhất, lọc nhiễu 4 quy tắc & lưu WeatherLogs.",
+    "Mở ClearGrid_Algorithms_Tien.Rmd trong RStudio và bấm Knit để xuất báo cáo HTML + 3 biểu đồ 300 DPI."
+  ),
+  stringsAsFactors = FALSE
+)
+knitr::kable(features, col.names = c("STT", "Chức năng", "Phân quyền", "Hướng dẫn thao tác & Luồng chạy"))
+```
+
+------------------------------------------------------------------------
+
+# Giải phẫu Đầy đủ Toàn bộ File Chủ chốt (Không thiếu file nào)
+
+## Phân hệ Frontend (`1.ClearGrid.Frontend`)
+
+```{r fe-files-table}
+fe_files <- data.frame(
+  File = c(
+    "package.json", "vite.config.js", "tailwind.config.js", "postcss.config.js", "eslint.config.js",
+    "index.html", "src/index.css", "src/main.jsx", "src/App.css",
+    "src/mocks/mockUsers.json", "src/mocks/mockStations.json", "src/mocks/mockWeatherSeries.json", "src/mocks/mockGridCells.json",
+    "src/services/apiClient.js", "src/App.jsx", "src/components/layout/Sidebar.jsx", "src/components/layout/Navbar.jsx",
+    "src/pages/AuthPage.jsx", "src/pages/StationManagementPage.jsx", "src/pages/CleansingChartPage.jsx", "src/pages/GridMapPage.jsx"
+  ),
+  Nhom = c(
+    rep("Cấu hình & Styles", 9),
+    rep("Mock Data (Offline Fallback)", 4),
+    rep("API, Layout & Trang chính", 8)
+  ),
+  Vai_Tro_Logic = c(
+    "Khai báo thư viện (React 19, Router, Axios, Chart.js, Leaflet, Lucide, Tailwind) và scripts dev/build/lint.",
+    "Cấu hình Vite dev server chạy cổng 5173 và tự mở trình duyệt.",
+    "Định nghĩa font Fira Sans / Fira Code, màu safe/warning/danger/telemetry và shadow panel.",
+    "Nạp plugin tailwindcss và autoprefixer cho pipeline CSS.",
+    "Cấu hình quy tắc kiểm tra lỗi JS/JSX và React Hooks.",
+    "Khung HTML gốc nạp Google Fonts và Leaflet CSS, đặt nền tối slate-950.",
+    "Biến màu :root, nền lưới .bg-telemetry-grid, thanh cuộn tối, :focus-visible, style popup & dark basemap Leaflet.",
+    "Điểm khởi chạy React (createRoot) bọc <App /> trong StrictMode.",
+    "CSS mặc định của template Vite ban đầu (hiện không còn import).",
+    "2 tài khoản mẫu admin_utc (Admin) và viewer01 (Viewer) phục vụ điền nhanh & fallback.",
+    "Dữ liệu mẫu 6 trạm ST01-ST06 quanh ĐH GTVT (tọa độ, mưa thô/sạch, hasAnomaly).",
+    "Chuỗi 12 mốc 5 phút (14:00-14:55) có 3 lỗi Spike (185) và OutOfRange (-15, 345).",
+    "Tọa độ bounds, terrainAlpha, drainageCapacity của 9 ô lưới G01-G09 Cầu Giấy.",
+    "Axios client (localhost:5080/api, USE_MOCK=false) + JWT Interceptor + toàn bộ API Auth/Stations/Weather/Grids/Simulation + logic tính 4x4/Ablation/History dự phòng.",
+    "Đọc localStorage user, chặn Auth nếu chưa đăng nhập, định tuyến 3 trang và truyền user cho RBAC.",
+    "Menu bên trái (sticky trên desktop, drawer trượt đóng bằng Escape trên mobile) + thông tin vùng thí điểm.",
+    "Header động theo route, huy hiệu 'Chế độ chỉ xem' cho Viewer, thông tin tài khoản và nút Đăng xuất.",
+    "Đăng nhập / Đăng ký 2 cột gọi AuthController JWT, ẩn/hiện mật khẩu và nút điền nhanh demo.",
+    "Quản trị trạm: 4 KPI, tìm/lọc, Auto-Refresh 5s, bật/tắt trạm có khóa RBAC và Modal Thêm trạm với bản đồ mini.",
+    "Biểu đồ đối chiếu Chart.js (Raw vs Clean vs Nhiệt độ °C), nút xuất CSV từ BE và bảng nhật ký IS_ANOMALY=TRUE.",
+    "Bản đồ Leaflet 3x3/4x4, Simulator POST /api/simulation/run, công tắc Raw vs Clean, Timeline Replay, gợi ý lộ trình & Inspector."
+  ),
+  stringsAsFactors = FALSE
+)
+knitr::kable(fe_files, col.names = c("Đường dẫn file", "Nhóm", "Chức năng & Logic bên trong"))
+```
+
+------------------------------------------------------------------------
+
+## Phân hệ Backend (`2.ClearGrid.Backend\ClearGrid.API`)
+
+```{r be-files-table}
+be_files <- data.frame(
+  File = c(
+    "ClearGrid.slnx & ClearGrid.API.csproj",
+    "appsettings.json & appsettings.Development.json",
+    "Properties/launchSettings.json",
+    "Program.cs",
+    "Models/User.cs",
+    "Models/Station.cs",
+    "Models/WeatherLog.cs",
+    "Models/GridCell.cs",
+    "Models/GridTrafficLog.cs",
+    "Data/ClearGridDbContext.cs",
+    "Data/DbInitializer.cs",
+    "Migrations/20261214144034_InitialCreate.cs",
+    "Migrations/20261216085056_AddUsersAndGridLogs.cs",
+    "Services/AuthService.cs",
+    "Services/DataCleansingService.cs",
+    "Services/SpatialGridService.cs",
+    "Services/WeatherSimulatorService.cs",
+    "Controllers/AuthController.cs",
+    "Controllers/StationsController.cs",
+    "Controllers/WeatherController.cs",
+    "Controllers/GridsController.cs",
+    "Controllers/SimulationController.cs",
+    "ClearGrid.API.http",
+    "WeatherForecast.cs & WeatherForecastController.cs"
+  ),
+  Vai_Tro_Logic = c(
+    "Solution & Project .NET 8.0 khai báo EF Core 8, SQL Server, Swagger, BCrypt.Net-Next và JwtBearer.",
+    "Cấu hình ConnectionString (.\\SQLEXPRESS; ClearGridDb) và tham số JWT (Key, Issuer, Audience, ExpireMinutes=1440).",
+    "Cấu hình profile chạy HTTP (localhost:5080), HTTPS (localhost:7127) và tự mở Swagger.",
+    "Đăng ký DI (DbContext + 4 Services), xác thực JwtBearer, CORS cho cổng 5173, Swagger Bearer Authorize, tự chạy Migrate() + Seed().",
+    "Thực thể bảng Users: Id, Username, PasswordHash (BCrypt), FullName, Role (Admin | Viewer).",
+    "Thực thể bảng Stations: Id, StationCode, Name, Latitude, Longitude, IsActive, quan hệ 1-N với WeatherLogs.",
+    "Thực thể bảng WeatherLogs: Id, StationId (FK), Timestamp, RawRainfall, CleanedRainfall, IsAnomaly.",
+    "Thực thể bảng GridCells: Id, GridCode, RoadSegmentName, TerrainAlpha, DrainageCapacity.",
+    "Thực thể bảng GridTrafficLogs: Id, GridCellId (FK), Timestamp, InterpolatedRain, FloodDepthMm, WtiiScore, AlertLevel, Recommendation.",
+    "DbContext ánh xạ đủ 5 bảng dữ liệu xuống SQL Server.",
+    "Seed sẵn 6 trạm (ST01-ST06), 9 ô lưới (G01-G09), 12 log/trạm và 2 user băm BCrypt (admin_utc, viewer01).",
+    "Migration 1: Tạo 3 bảng Stations, GridCells, WeatherLogs.",
+    "Migration 2: Tạo thêm 2 bảng Users và GridTrafficLogs.",
+    "Xử lý Register/Login bằng BCrypt và ký JWT Token chứa Claim NameIdentifier, Name, Role.",
+    "Pipeline lọc nhiễu 4 quy tắc (OutOfRange, Spike, Flatline, ZScore) & khôi phục giá trị sạch.",
+    "Tính Haversine, nội suy IDW (p=2), FloodDepthMm, WtiiScore, AlertLevel và Recommendation cho 9 ô lưới.",
+    "Sinh mưa Gauss 12 mốc cho các trạm bật, tiêm ~15% lỗi khi NOISY, lọc qua DataCleansingService, lưu WeatherLogs & GridTrafficLogs.",
+    "Cung cấp POST /api/auth/register và POST /api/auth/login.",
+    "GET /api/stations (kèm mưa thô/sạch & hasAnomaly), PUT /api/stations/{id}/toggle (Admin), POST /api/stations (Admin).",
+    "GET /api/weather/series, GET /api/weather/export-csv, POST /api/weather/cleanse-test, POST /api/weather/ingest (cảm biến thật).",
+    "GET /api/grids và GET /api/grids/status trả kết quả nội suy 9 ô lưới hiện tại.",
+    "POST /api/simulation/run (Admin) kích hoạt WeatherSimulatorService ghi trực tiếp vào SQL Server.",
+    "File request mẫu test nhanh các API trong Visual Studio.",
+    "File template mặc định ban đầu của ASP.NET Core Web API (không dùng cho nghiệp vụ chính)."
+  ),
+  stringsAsFactors = FALSE
+)
+knitr::kable(be_files, col.names = c("Đường dẫn file", "Chức năng & Logic bên trong"))
+```
+
+------------------------------------------------------------------------
+
+## Phân hệ Học thuật & RStudio (`3.ClearGrid.Academic\RStudio_Analysis`)
+
+```{r acad-files-table}
+acad_files <- data.frame(
+  File = c(
+    "cleargrid_algorithms.R",
+    "experiment_data.csv",
+    "ClearGrid_Algorithms_Tien.Rmd & .html",
+    "figures/fig1_cleansing_st03.png",
+    "figures/fig2_flood_depth_scenarios.png",
+    "figures/fig3_idw_3x3_heatmap.png"
+  ),
+  Vai_Tro_Logic = c(
+    "Thư viện R thuần: cleanse_4_rules, haversine_km, idw_interpolate, model_flood_grid, evaluate_cleansing_metrics.",
+    "Tập dữ liệu thực nghiệm 36 mẫu (ST03, ST01, ST02) có nhãn TrueRainfall & TrueAnomaly để tính F1-Score, RMSE, MAE.",
+    "Báo cáo thuật toán LaTeX + chạy thực nghiệm trên RStudio, đạt F1-Score = 1 và giảm RMSE từ 54.499 xuống 3.554 mm/h.",
+    "Biểu đồ 300 DPI đối chiếu RawRainfall vs CleanedRainfall vs TrueRainfall tại trạm ST03.",
+    "Biểu đồ cột 300 DPI so sánh độ sâu ngập 9 ô lưới giữa kịch bản sau lọc NOISY và mưa lớn 95 mm/h.",
+    "Bản đồ nhiệt ma trận 3x3 (300 DPI) thể hiện mưa IDW và độ ngập tại Cầu Giấy - ĐH GTVT."
+  ),
+  stringsAsFactors = FALSE
+)
+knitr::kable(acad_files, col.names = c("Đường dẫn file", "Chức năng & Kết quả"))
+```
+
+------------------------------------------------------------------------
+
+## Minh họa Trực quan Kết quả Thực nghiệm Hiện có
+
+```{r show-existing-figs, out.width="92%", fig.cap="Biểu đồ đối chiếu lọc nhiễu trạm ST03 và Bản đồ nhiệt ngập 3x3 (300 DPI)"}
+if (file.exists("figures/fig1_cleansing_st03.png")) {
+  knitr::include_graphics("figures/fig1_cleansing_st03.png")
+}
+if (file.exists("figures/fig3_idw_3x3_heatmap.png")) {
+  knitr::include_graphics("figures/fig3_idw_3x3_heatmap.png")
+}
+```
+
+------------------------------------------------------------------------
+
+# Bộ Câu hỏi Tự kiểm tra Trước khi Bảo vệ Hội đồng
+
+1.  **Nếu cảm biến `ST03` nhảy vọt lên `215 mm/h`, luồng dữ liệu đi qua những file nào để bản đồ không báo đỏ giả?**
+    - Dữ liệu đi qua `DataCleansingService.cs` (bắt quy tắc 2 `Spike` vì $|\Delta R| > 125\text{ mm/h}$ trong 5 phút) $\rightarrow$ gắn `IsAnomaly = true`, khôi phục `CleanedRainfall = prevClean` $\rightarrow$ `SpatialGridService.cs` nội suy IDW ($p = 2$) bằng giá trị sạch $\rightarrow$ `GridMapPage.jsx` tô màu đúng thực tế. Có thể chứng minh trực tiếp bằng công tắc **Không lọc (Raw)** trên Web.
+2.  **Tại sao tài khoản `viewer01` không thể tắt trạm hay chạy Simulator?**
+    - Vì `AuthService.cs` ký JWT có `ClaimTypes.Role` (`Admin` hoặc `Viewer`). Các API ghi dữ liệu gắn `[Authorize(Roles = "Admin")]` nên Backend chặn `403 Forbidden`, còn Frontend đọc `user.role` để khóa nút trên giao diện.
+3.  **Khi bấm chạy kịch bản `NOISY` trên Web, dữ liệu thay đổi trong bảng nào của SQL Server?**
+    - `WeatherSimulatorService.cs` làm mới `WeatherLogs` cho các trạm đang `IsActive = true` (kèm cờ `IsAnomaly`) và ghi 9 dòng dự báo mới vào `GridTrafficLogs`.

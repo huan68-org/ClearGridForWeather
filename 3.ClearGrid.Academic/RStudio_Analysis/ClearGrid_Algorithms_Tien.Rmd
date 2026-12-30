@@ -27,11 +27,11 @@ dir.create("figures", showWarnings = FALSE, recursive = TRUE)
 
 Đề tài **ClearGrid UTC** giải quyết bài toán cảnh báo ngập cục bộ tại khu vực **Quận Cầu Giấy — Trường Đại học Giao thông Vận tải (UTC)** thông qua chuỗi xử lý tín hiệu gồm 3 tầng:
 
-1. **Lọc nhiễu cảm biến 4 quy tắc** nhằm phát hiện và cách ly các mẫu đo lỗi (`OutOfRange`, `Spike`, `Flatline`, `ZScore`) trước khi đưa vào tính toán.
-2. **Nội suy không gian IDW (*Inverse Distance Weighting*)** từ mạng lưới **6 trạm quan trắc** (`ST01`–`ST06`) sang **9 ô lưới giao thông $3 \times 3$** (`G01`–`G09`).
-3. **Mô hình hóa độ sâu ngập lụt ($\text{FloodDepth}$) và chỉ số rủi ro giao thông ($\text{WTII}$)** dựa trên đặc trưng địa hình và năng lực thoát nước từng nút giao.
+1.  **Lọc nhiễu cảm biến 4 quy tắc** nhằm phát hiện và cách ly các mẫu đo lỗi (`OutOfRange`, `Spike`, `Flatline`, `ZScore`) trước khi đưa vào tính toán.
+2.  **Nội suy không gian IDW (*Inverse Distance Weighting*)** từ mạng lưới **6 trạm quan trắc** (`ST01`–`ST06`) sang **9 ô lưới giao thông** $3 \times 3$ (`G01`–`G09`).
+3.  **Mô hình hóa độ sâu ngập lụt (**$\text{FloodDepth}$) và chỉ số rủi ro giao thông ($\text{WTII}$) dựa trên đặc trưng địa hình và năng lực thoát nước từng nút giao.
 
----
+------------------------------------------------------------------------
 
 # Mô hình Toán học (LaTeX)
 
@@ -84,7 +84,7 @@ R^{\text{raw}}_t, & \text{ngược lại}
 \end{cases}
 $$
 
----
+------------------------------------------------------------------------
 
 ## Khoảng cách Haversine & Nội suy Không gian IDW
 
@@ -103,7 +103,7 @@ w_i = \frac{1}{\big(d(x_0, x_i)\big)^p}, \qquad
 \text{InterpolatedRain}(x_0) = \frac{\sum_{i \in \mathcal{S}_{\text{active}}} w_i \, R^{\text{clean}}_i}{\sum_{i \in \mathcal{S}_{\text{active}}} w_i}
 $$
 
----
+------------------------------------------------------------------------
 
 ## Mô hình hóa Độ sâu Ngập lụt & Chỉ số WTII
 
@@ -125,7 +125,7 @@ Phân cấp ngưỡng cảnh báo:
 - **WARNING (Vàng):** $15\text{ mm} \le \text{FloodDepth} < 40\text{ mm}$
 - **DANGER (Đỏ):** $\text{FloodDepth} \ge 40\text{ mm}$
 
----
+------------------------------------------------------------------------
 
 # Thực thi & Kiểm chứng trên RStudio
 
@@ -226,7 +226,7 @@ plot_st03_cleansing()
 dev.off()
 ```
 
----
+------------------------------------------------------------------------
 
 ## Nội suy Không gian IDW & Mô hình Ngập 9 Ô lưới $3 \times 3$
 
@@ -335,9 +335,9 @@ plot_3x3_matrix()
 dev.off()
 ```
 
----
+------------------------------------------------------------------------
 
 # Kết luận Phần Nghiên cứu Thuật toán (Tiến)
 
-- **Lọc nhiễu 4 quy tắc** xử lý triệt để các mẫu vượt ngưỡng vật lý ($< 0$ hoặc $> 300\text{ mm/h}$), gai nhiễu đột ngột (`Spike`), kẹt cảm biến (`Flatline`) và ngoại lai thống kê (`ZScore`), giảm sai số $\text{RMSE}$ từ **`r metrics$RMSE_Before`** xuống **`r metrics$RMSE_After` mm/h** với **$\text{F1-Score} = `r metrics$F1_Score`$**.
-- **Nội suy không gian IDW ($p = 2$)** kết hợp phương trình $\text{FloodDepth}$ cho phép phản ánh chính xác các điểm trũng trọng yếu quanh nút giao **ĐH GTVT (`G05`)** và **Nguyễn Khang (`G08`)**, sẵn sàng bàn giao đầu ra `experiment_data.csv` và đồ thị 300 DPI cho An tổng hợp báo cáo NCKH.
+- **Lọc nhiễu 4 quy tắc** xử lý triệt để các mẫu vượt ngưỡng vật lý ($< 0$ hoặc $> 300\text{ mm/h}$), gai nhiễu đột ngột (`Spike`), kẹt cảm biến (`Flatline`) và ngoại lai thống kê (`ZScore`), giảm sai số $\text{RMSE}$ từ **`r metrics$RMSE_Before`** xuống **`r metrics$RMSE_After` mm/h** với $\text{F1-Score} = `r metrics$F1_Score\`\$.
+- **Nội suy không gian IDW (**$p = 2$) kết hợp phương trình $\text{FloodDepth}$ cho phép phản ánh chính xác các điểm trũng trọng yếu quanh nút giao **ĐH GTVT (`G05`)** và **Nguyễn Khang (`G08`)**, sẵn sàng bàn giao đầu ra `experiment_data.csv` và đồ thị 300 DPI cho An tổng hợp báo cáo NCKH.
