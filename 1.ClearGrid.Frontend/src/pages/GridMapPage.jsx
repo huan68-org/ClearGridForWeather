@@ -43,7 +43,10 @@ import {
     Loader2,
     Grid3X3,
     Flame,
-    Waypoints
+    Waypoints,
+    Radio,
+    Sparkles,
+    X
 } from 'lucide-react';
 
 const SCENARIO_META = [
@@ -125,7 +128,15 @@ function getAlertStyle(level) {
     };
 }
 
-export default function GridMapPage({ user }) {
+export default function GridMapPage({
+    user,
+    telemetryVersion = 0,
+    onOpenTelemetryModal,
+    viewMode: controlledViewMode,
+    onViewModeChange,
+    routeHighlight = null,
+    onClearRouteHighlight
+}) {
     const isAdmin = user?.role === 'Admin';
 
     const [grids, setGrids] = useState([]);
@@ -134,7 +145,9 @@ export default function GridMapPage({ user }) {
     const [dataSource, setDataSource] = useState('api');
 
     const [scenario, setScenario] = useState('NOISY');
-    const [viewMode, setViewMode] = useState('GRID'); // 'GRID' | 'HEATMAP' | 'ROAD'
+    const [internalViewMode, setInternalViewMode] = useState('GRID'); // 'GRID' | 'HEATMAP' | 'ROAD'
+    const viewMode = controlledViewMode ?? internalViewMode;
+    const setViewMode = onViewModeChange ?? setInternalViewMode;
     const [resolution, setResolution] = useState('3x3'); // '3x3' | '4x4'
     const [loadedKey, setLoadedKey] = useState('');
     const [basemap, setBasemap] = useState('DARK');
@@ -153,7 +166,7 @@ export default function GridMapPage({ user }) {
     const [replayIndex, setReplayIndex] = useState(null);
     const [isPlaying, setIsPlaying] = useState(false);
 
-    const requestKey = `${scenario}:${resolution}`;
+    const requestKey = `${scenario}:${resolution}:${telemetryVersion}`;
     const loading = loadedKey !== requestKey;
 
     useEffect(() => {
@@ -216,7 +229,7 @@ export default function GridMapPage({ user }) {
             ]);
             setRawGrids(ablationRes.rawGrids || []);
             setHistoryFrames(historyRes.frames || []);
-            setLoadedKey(`${mode}:${resolution}`);
+            setLoadedKey(`${mode}:${resolution}:${telemetryVersion}`);
             setSimMessage(
                 `Đã chạy mô phỏng ${simRes.scenarioMode} (${simRes.source === 'api' ? 'ghi SQL Server' : 'Mock'}): ${simRes.stationsProcessed} trạm, phát hiện & cách ly ${simRes.anomaliesDetected} mẫu nhiễu.`
             );
@@ -394,7 +407,15 @@ export default function GridMapPage({ user }) {
     const activeTile = BASEMAPS[basemap];
     const selectedStyle = getAlertStyle(selectedItem?.alertLevel);
     const unitLabel = viewMode === 'ROAD' ? 'đoạn' : 'ô';
-    const totalCount = activeEntities.length || (viewMode === 'ROAD' ? 18 : resolution === '4x4' ? 16 : 9);
+    const totalCount = activeEntities.length || (viewMode === 'ROAD' ? 24 : resolution === '4x4' ? 16 : 9);
+    const bestRouteSet = useMemo(
+        () => new Set(routeHighlight?.bestRouteIds || []),
+        [routeHighlight]
+    );
+    const avoidedRouteSet = useMemo(
+        () => new Set(routeHighlight?.avoidedIds || []),
+        [routeHighlight]
+    );
 
     return (
         <div className="space-y-5">
@@ -470,6 +491,32 @@ export default function GridMapPage({ user }) {
                 </div>
             </section>
 
+            {/* AI Route Advisor Highlight Banner */}
+            {routeHighlight && (
+                <div
+                    role="status"
+                    className="p-3.5 rounded-xl bg-cyan-500/15 border border-cyan-500/40 text-xs text-cyan-100 flex flex-wrap items-center justify-between gap-3"
+                >
+                    <div className="flex items-center gap-2.5">
+                        <Sparkles className="w-4 h-4 text-cyan-300 shrink-0" aria-hidden="true" />
+                        <span>
+                            <strong>Lộ trình AI Harness đề xuất ({routeHighlight.originLabel} → {routeHighlight.destLabel}):</strong>{' '}
+                            Tuyến sáng Cyan [{routeHighlight.bestRouteIds?.join(' → ')}] · ~{routeHighlight.totalDistanceKm} km · Ngập đỉnh {routeHighlight.maxFloodMm} mm.
+                        </span>
+                    </div>
+                    {onClearRouteHighlight && (
+                        <button
+                            type="button"
+                            onClick={onClearRouteHighlight}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-200 font-semibold transition-colors cursor-pointer"
+                        >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            Xóa lộ trình AI
+                        </button>
+                    )}
+                </div>
+            )}
+
             {/* Ablation Warning Banner when viewing Unfiltered Raw IDW */}
             {ablationRawMode && (
                 <div
@@ -514,12 +561,28 @@ export default function GridMapPage({ user }) {
                                     className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
                                         dataSource === 'api'
                                             ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                                            : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                                            : dataSource === 'virtual-sensor'
+                                                ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                                                : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
                                     }`}
                                 >
                                     <Database className="w-3 h-3" aria-hidden="true" />
-                                    {dataSource === 'api' ? 'SQL Server' : 'Mock'}
+                                    {dataSource === 'api'
+                                        ? 'SQL Server'
+                                        : dataSource === 'virtual-sensor'
+                                            ? 'Virtual Sensor'
+                                            : 'Mock'}
                                 </span>
+                                {isAdmin && onOpenTelemetryModal && (
+                                    <button
+                                        type="button"
+                                        onClick={onOpenTelemetryModal}
+                                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 transition-colors cursor-pointer"
+                                    >
+                                        <Radio className="w-3 h-3" aria-hidden="true" />
+                                        Cảm biến Ảo / Open-Meteo
+                                    </button>
+                                )}
                                 {currentReplayFrame && (
                                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/40">
                                         Replay {currentReplayFrame.timestamp}
@@ -759,19 +822,26 @@ export default function GridMapPage({ user }) {
                                     </>
                                 )}
 
-                                {/* Chế độ 3: Tô màu trực tiếp từng đoạn đường Cầu Giấy (Polyline kiểu Google Maps) */}
+                                {/* Chế độ 3: Tô màu trực tiếp từng đoạn đường Cầu Giấy (Polyline kiểu Google Maps + AI Dijkstra Highlight) */}
                                 {viewMode === 'ROAD' &&
                                     roadSegments.map((seg) => {
                                         const style = getAlertStyle(seg.alertLevel);
                                         const isSelected = seg.gridCode === selectedCode;
+                                        const isRecommended = bestRouteSet.has(seg.gridCode);
+                                        const isAvoided = avoidedRouteSet.has(seg.gridCode);
+                                        const lineColor = isRecommended ? '#22D3EE' : style.hex;
                                         return (
                                             <React.Fragment key={seg.gridCode}>
                                                 <Polyline
                                                     positions={seg.coords}
                                                     pathOptions={{
-                                                        color: isSelected ? '#FFFFFF' : '#020617',
-                                                        weight: isSelected ? 11 : 9,
-                                                        opacity: 0.85,
+                                                        color: isRecommended
+                                                            ? '#ECFEFF'
+                                                            : isSelected
+                                                                ? '#FFFFFF'
+                                                                : '#020617',
+                                                        weight: isRecommended ? 14 : isSelected ? 11 : 9,
+                                                        opacity: isRecommended ? 0.95 : 0.85,
                                                         lineCap: 'round',
                                                         lineJoin: 'round'
                                                     }}
@@ -782,9 +852,10 @@ export default function GridMapPage({ user }) {
                                                         click: () => setSelectedCode(seg.gridCode)
                                                     }}
                                                     pathOptions={{
-                                                        color: style.hex,
-                                                        weight: isSelected ? 6.5 : 5,
-                                                        opacity: 0.98,
+                                                        color: lineColor,
+                                                        weight: isRecommended ? 8 : isSelected ? 6.5 : 5,
+                                                        dashArray: isAvoided && !isRecommended ? '8 8' : undefined,
+                                                        opacity: isRecommended ? 1 : isAvoided ? 0.72 : 0.98,
                                                         lineCap: 'round',
                                                         lineJoin: 'round'
                                                     }}
@@ -1207,9 +1278,9 @@ export default function GridMapPage({ user }) {
                             <div className="pt-1">
                                 <div className="flex items-center justify-between mb-2">
                                     <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                                        18 Đoạn đường Cầu Giấy (Chọn để soi)
+                                        24 Đoạn đường Cầu Giấy (Chọn để soi)
                                     </span>
-                                    <span className="text-[11px] text-slate-500">R01 → R18</span>
+                                    <span className="text-[11px] text-slate-500">R01 → R24</span>
                                 </div>
                                 <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
                                     {roadSegments.map((seg) => {

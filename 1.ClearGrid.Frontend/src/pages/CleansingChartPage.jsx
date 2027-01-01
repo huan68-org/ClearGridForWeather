@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     Chart as ChartJS,
     CategoryScale,
@@ -20,7 +20,9 @@ import {
     Zap,
     AlertOctagon,
     CheckCircle2,
-    Database
+    Database,
+    Radio,
+    Timer
 } from 'lucide-react';
 
 ChartJS.register(
@@ -34,42 +36,57 @@ ChartJS.register(
     Legend
 );
 
-const ANOMALY_FILTERS = ['ALL', 'Spike', 'OutOfRange'];
+const ANOMALY_FILTERS = ['ALL', 'Spike', 'OutOfRange', 'Flatline'];
 
-export default function CleansingChartPage() {
+export default function CleansingChartPage({ user, telemetryVersion = 0, onOpenTelemetryModal }) {
+    const isAdmin = user?.role === 'Admin';
     const [stations, setStations] = useState([]);
     const [selectedStation, setSelectedStation] = useState('ST03');
     const [series, setSeries] = useState([]);
     const [dataSource, setDataSource] = useState('api');
-    const [loadedStation, setLoadedStation] = useState('');
+    const [loadedKey, setLoadedKey] = useState('');
     const [showRaw, setShowRaw] = useState(true);
     const [showClean, setShowClean] = useState(true);
     const [showTemp, setShowTemp] = useState(false);
     const [anomalyFilter, setAnomalyFilter] = useState('ALL');
-    const loading = loadedStation !== selectedStation;
+    const [autoRefresh, setAutoRefresh] = useState(false);
+    const requestKey = `${selectedStation}__${telemetryVersion}`;
+    const loading = loadedKey !== requestKey;
+
+    const refreshData = useCallback(async () => {
+        const [{ data: stList }, { data: srData, source }] = await Promise.all([
+            fetchStations(),
+            fetchWeatherSeries(selectedStation)
+        ]);
+        setStations(stList);
+        setSeries(srData);
+        setDataSource(source);
+        setLoadedKey(requestKey);
+    }, [selectedStation, requestKey]);
 
     useEffect(() => {
         let active = true;
-        fetchStations().then(({ data }) => {
-            if (active) setStations(data);
-        });
+        Promise.all([fetchStations(), fetchWeatherSeries(selectedStation)]).then(
+            ([{ data: stList }, { data: srData, source }]) => {
+                if (!active) return;
+                setStations(stList);
+                setSeries(srData);
+                setDataSource(source);
+                setLoadedKey(requestKey);
+            }
+        );
         return () => {
             active = false;
         };
-    }, []);
+    }, [selectedStation, requestKey]);
 
     useEffect(() => {
-        let active = true;
-        fetchWeatherSeries(selectedStation).then(({ data, source }) => {
-            if (!active) return;
-            setSeries(data);
-            setDataSource(source);
-            setLoadedStation(selectedStation);
-        });
-        return () => {
-            active = false;
-        };
-    }, [selectedStation]);
+        if (!autoRefresh) return;
+        const timer = setInterval(() => {
+            refreshData();
+        }, 5000);
+        return () => clearInterval(timer);
+    }, [autoRefresh, refreshData]);
 
     const anomalies = useMemo(() => series.filter((d) => d.isAnomaly), [series]);
 
@@ -103,6 +120,11 @@ export default function CleansingChartPage() {
 
     const filteredAnomalies = useMemo(() => {
         if (anomalyFilter === 'ALL') return anomalies;
+        if (anomalyFilter === 'OutOfRange') {
+            return anomalies.filter((item) =>
+                ['OutOfRange', 'NegativeValue', 'OverCeiling'].includes(item.anomalyType)
+            );
+        }
         return anomalies.filter((item) => item.anomalyType === anomalyFilter);
     }, [anomalies, anomalyFilter]);
 
@@ -267,7 +289,7 @@ export default function CleansingChartPage() {
                     <p className="text-xs text-slate-400">Số mẫu quan trắc</p>
                     <p className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
                         {summary.totalSamples}{' '}
-                        <span className="text-xs font-sans font-normal text-slate-400">điểm (5 phút/mẫu)</span>
+                        <span className="text-xs font-sans font-normal text-slate-400">điểm đo</span>
                     </p>
                 </div>
 
@@ -337,12 +359,32 @@ export default function CleansingChartPage() {
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
                             dataSource === 'api'
                                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                                : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                                : dataSource === 'virtual-sensor'
+                                    ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                                    : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
                         }`}
                     >
                         <Database className="w-3 h-3" aria-hidden="true" />
-                        {dataSource === 'api' ? 'SQL Server API' : 'Mock Fallback'}
+                        {dataSource === 'api'
+                            ? 'SQL Server API'
+                            : dataSource === 'virtual-sensor'
+                                ? 'Virtual Sensor (Live)'
+                                : 'Mock Fallback'}
                     </span>
+
+                    <button
+                        type="button"
+                        onClick={() => setAutoRefresh((v) => !v)}
+                        aria-pressed={autoRefresh}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                            autoRefresh
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                                : 'bg-slate-950 text-slate-400 border-slate-700 hover:text-slate-200'
+                        }`}
+                    >
+                        <Timer className="w-3 h-3" aria-hidden="true" />
+                        {autoRefresh ? 'Live 5s: Bật' : 'Live 5s'}
+                    </button>
 
                     {currentStationObj?.hasAnomaly && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30">
@@ -391,6 +433,17 @@ export default function CleansingChartPage() {
                             Nhiệt độ (°C)
                         </button>
                     </div>
+
+                    {isAdmin && onOpenTelemetryModal && (
+                        <button
+                            type="button"
+                            onClick={onOpenTelemetryModal}
+                            className="inline-flex items-center gap-1.5 bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-300 text-xs font-semibold px-3.5 py-2.5 rounded-xl transition-colors cursor-pointer"
+                        >
+                            <Radio className="w-4 h-4" aria-hidden="true" />
+                            Cảm biến Ảo / Open-Meteo
+                        </button>
+                    )}
 
                     <button
                         type="button"
@@ -504,7 +557,10 @@ export default function CleansingChartPage() {
                                 filteredAnomalies.map((item, idx) => (
                                     <tr key={idx} className="hover:bg-slate-800/35 transition-colors">
                                         <td className="py-3.5 px-5 font-mono text-slate-200 tabular-nums">
-                                            {item.timestamp}
+                                            <div>{item.timestamp}</div>
+                                            {item.fullTimestamp && (
+                                                <div className="text-[10px] text-slate-500">{item.fullTimestamp}</div>
+                                            )}
                                         </td>
                                         <td className="py-3.5 px-4 font-mono font-bold text-rose-400 tabular-nums">
                                             {item.rawRainfall} mm/h
